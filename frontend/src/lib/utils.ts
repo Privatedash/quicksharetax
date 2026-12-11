@@ -75,19 +75,83 @@ export function formatCountdown(iso: string): string | null {
 
 export const CORRIDOR_PRESETS = [
   {
-    label: "Plat. 1 → UL CyberPark",
+    label: "Plat. 1 → CyberPark",
     originMatch: "Platform 1 Exit",
     destMatch: "UL CyberPark",
   },
   {
-    label: "KSRTC → Govt. Cyberpark",
+    label: "KSRTC → Cyberpark",
     originMatch: "KSRTC Bus Stand",
     destMatch: "Govt. Cyberpark",
   },
   {
-    label: "Thondayad → HiLITE City",
+    label: "Thondayad → HiLITE",
     originMatch: "Thondayad Bypass",
     destMatch: "HiLITE",
   },
 ] as const;
+
+const SHORT_HUB_RULES: [string, string][] = [
+  ["Platform 1 Exit", "Plat. 1 Stn"],
+  ["Platform 4 Exit", "Plat. 4 Stn"],
+  ["KSRTC Bus Stand", "KSRTC Stand"],
+  ["Mananchira", "Mananchira"],
+  ["Medical College", "Med. College"],
+  ["Thondayad Bypass", "Thondayad"],
+  ["Palazhi Junction", "Palazhi"],
+  ["UL CyberPark", "UL CyberPark"],
+  ["Govt. Cyberpark", "Govt. Cyberpark"],
+  ["HiLITE", "HiLITE Park"],
+];
+
+export function formatShortHubName(name: string): string {
+  for (const [match, short] of SHORT_HUB_RULES) {
+    if (name.includes(match)) return short;
+  }
+  return name;
+}
+
+export function formatTimePartsIST(iso: string): {
+  time: string;
+  period: string;
+  dayPrefix: string | null;
+} {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return { time: iso, period: "", dayPrefix: null };
+  }
+  const formatted = date.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+  const [timePart = formatted, periodPart = ""] = formatted.split(/\s+/);
+
+  const now = new Date();
+  const opts: Intl.DateTimeFormatOptions = {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+  };
+  const dateStr = date.toLocaleDateString("en-IN", opts);
+  const todayStr = now.toLocaleDateString("en-IN", opts);
+  const tomorrowStr = new Date(now.getTime() + 86400000).toLocaleDateString(
+    "en-IN",
+    opts
+  );
+  const dayPrefix =
+    dateStr === todayStr
+      ? null
+      : dateStr === tomorrowStr
+      ? "Tomorrow"
+      : dateStr;
+
+  return {
+    time: timePart,
+    period: periodPart.toUpperCase(),
+    dayPrefix,
+  };
+}
+
 

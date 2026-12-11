@@ -235,3 +235,153 @@ def test_corridor_websocket_and_time_filters():
         evening_list = client.get("/api/rides?time_window=evening_rush").json()
         assert len(evening_list) == 1
         assert evening_list[0]["total_seats"] == 3
+
+
+def test_ride_discovery_unlists_full_booked_and_past_rides():
+    import asyncio
+    from sqlalchemy import update
+    from app.database import AsyncSessionLocal
+    from app.models import Ride
+
+    with (
+        TestClient(app) as owner_client,
+        TestClient(app) as rider1_client,
+        TestClient(app) as rider2_client,
+        TestClient(app) as browser_client,
+    ):
+        owner = owner_client.post(
+            "/api/auth/dev-login",
+            json={"email": "owner@kozhikode.in", "name": "Owner"},
+        ).json()["user"]
+        r1 = rider1_client.post(
+            "/api/auth/dev-login",
+            json={"email": "r1@kozhikode.in", "name": "Rider 1"},
+        ).json()["user"]
+        r2 = rider2_client.post(
+            "/api/auth/dev-login",
+            json={"email": "r2@kozhikode.in", "name": "Rider 2"},
+        ).json()["user"]
+        browser_client.post(
+            "/api/auth/dev-login",
+            json={"email": "searcher@kozhikode.in", "name": "Searcher"},
+        )
+
+        hubs = owner_client.get("/api/hubs").json()
+        h1, h8 = hubs[0]["id"], hubs[7]["id"]
+
+        # 1. Reject creating a ride in the past
+        past_dep = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+        bad_create = owner_client.post(
+            "/api/rides",
+            json={
+                "origin_hub_id": h1,
+                "destination_hub_id": h8,
+                "departure_time": past_dep,
+                "vehicle_type": "AUTO_3",
+                "estimated_total_fare": 210,
+            },
+        )
+        assert bad_create.status_code == 400
+
+        # Create two future AUTO_3 rides (3 seats total, 1 taken by owner)
+        future_dep = (datetime.now(timezone.utc) + timedelta(minutes=45)).isoformat()
+        ride_full_id = owner_client.post(
+            "/api/rides",
+            json={
+                "origin_hub_id": h1,
+                "destination_hub_id": h8,
+                "departure_time": future_dep,
+                "vehicle_type": "AUTO_3",
+                "estimated_total_fare": 240,
+            },
+        ).json()["id"]
+        ride_booked_id = owner_client.post(
+            "/api/rides",
+            json={
+                "origin_hub_id": h1,
+                "destination_hub_id": h8,
+                "departure_time": future_dep,
+                "vehicle_type": "AUTO_3",
+                "estimated_total_fare": 240,
+            },
+        ).json()["id"]
+        ride_past_id = owner_client.post(
+            "/api/rides",
+            json={
+                "origin_hub_id": h1,
+                "destination_hub_id": h8,
+                "departure_time": future_dep,
+                "vehicle_type": "AUTO_3",
+                "estimated_total_fare": 240,
+            },
+        ).json()["id"]
+
+        # Initially all 3 rides are listed publicly
+        listed_ids = {r["id"] for r in browser_client.get("/api/rides").json()}
+        assert listed_ids == {ride_full_id, ride_booked_id, ride_past_id}
+
+        # 2. Fill all 3 seats on ride_full_id -> disappears from public list
+        assert rider1_client.post(f"/api/rides/{ride_full_id}/request").status_code == 200
+        assert rider2_client.post(f"/api/rides/{ride_full_id}/request").status_code == 200
+        assert (
+            owner_client.post(
+                f"/api/rides/{ride_full_id}/participants/{r1['id']}/respond",
+                json={"action": "APPROVE"},
+            ).status_code
+            == 200
+        )
+        assert (
+            owner_client.post(
+                f"/api/rides/{ride_full_id}/participants/{r2['id']}/respond",
+                json={"action": "APPROVE"},
+            ).status_code
+            == 200
+        )
+
+        # 3. Start/book ride_booked_id -> disappears from public list even with open seats
+        assert owner_client.post(f"/api/rides/{ride_booked_id}/book").status_code == 200
+
+        # 4. Move ride_past_id departure_time into the past -> disappears from public list
+        async def _backdate_ride():
+            async with AsyncSessionLocal() as session:
+                await session.execute(
+                    update(Ride)
+                    .where(Ride.id == ride_past_id)
+                    .values(departure_time=datetime.now(timezone.utc) - timedelta(minutes=5))
+                )
+                await session.commit()
+
+        asyncio.run(_backdate_ride())
+
+        # Public listing should now be empty
+        assert browser_client.get("/api/rides").json() == []
+
+        # New member cannot request seat on past-departure ride via direct link
+        late_req = browser_client.post(f"/api/rides/{ride_past_id}/request")
+        assert late_req.status_code == 400
+
+        # Owner still sees all 3 in "My Rides" and can manually complete past ride
+        my_ids = {r["id"] for r in owner_client.get("/api/rides?mine=true").json()}
+        assert my_ids == {ride_full_id, ride_booked_id, ride_past_id}
+        comp = owner_client.post(f"/api/rides/{ride_past_id}/complete")
+        assert comp.status_code == 200
+        assert comp.json()["ride"]["status"] == "COMPLETED"
+        assert owner["id"] == owner_client.get("/api/auth/me").json()["id"]
+
+
+def test_normalize_database_url_for_managed_postgres():
+    from app.database import _normalize_database_url
+
+    url, args = _normalize_database_url(
+        "postgres://user:pass@ep-cool-host.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    )
+    assert url == "postgresql+asyncpg://user:pass@ep-cool-host.ap-southeast-1.aws.neon.tech/neondb"
+    assert args == {"ssl": "require"}
+
+    sb_url, sb_args = _normalize_database_url(
+        "postgresql://postgres.ref:pw@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=verify-full&pgbouncer=true"
+    )
+    assert sb_url == "postgresql+asyncpg://postgres.ref:pw@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    assert sb_args == {"ssl": True, "statement_cache_size": 0}
+
+

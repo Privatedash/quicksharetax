@@ -2,174 +2,249 @@
 
 import React from "react";
 import Link from "next/link";
+import { BadgeCheck } from "lucide-react";
 import {
-  ArrowRight,
-  Clock,
-  Route,
-  ShieldCheck,
-  TrainFront,
-  CarFront,
-  Sparkles,
-} from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { cn, formatCountdown, formatDateTimeIST, getInitials } from "@/lib/utils";
+  cn,
+  formatCountdown,
+  formatShortHubName,
+  formatTimePartsIST,
+  getInitials,
+} from "@/lib/utils";
 import type { Ride } from "@/lib/types";
 
-const STATUS_STYLE: Record<
-  Ride["status"],
-  { label: string; variant: "default" | "amber" | "emerald" | "slate" | "rose" }
-> = {
-  OPEN: { label: "Open", variant: "default" },
-  READY_TO_BOOK: { label: "Ready to Book", variant: "amber" },
-  BOOKED: { label: "Booked", variant: "emerald" },
-  COMPLETED: { label: "Completed", variant: "slate" },
-  CANCELLED: { label: "Cancelled", variant: "rose" },
-};
+const AVATAR_TONES = [
+  "bg-[#a8ece4] text-[#266d67]",
+  "bg-[#e6e8e8] text-[#191c1d]",
+  "bg-[#ffddb8] text-[#2a1700]",
+  "bg-[#9cf2e8] text-[#00201d]",
+];
 
-export function RideCard({ ride }: { ride: Ride }) {
-  const statusInfo = STATUS_STYLE[ride.status];
+function getCompactCountdown(iso: string): {
+  label: string;
+  urgency: "soon" | "upcoming" | "later";
+} | null {
+  const diffMs = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(diffMs)) return null;
+  const diffMin = Math.round(diffMs / 60000);
+  if (diffMin < -15 || diffMin > 180) return null;
+  if (diffMin <= 0) return { label: "Now", urgency: "soon" };
+  if (diffMin <= 25) return { label: `${diffMin}m`, urgency: "soon" };
+  if (diffMin < 60) return { label: `${diffMin}m`, urgency: "upcoming" };
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  return {
+    label: m > 0 ? `${h}h ${m}m` : `${h}h`,
+    urgency: "later",
+  };
+}
+
+export function RideCard({
+  ride,
+  onQuickJoin,
+  joining = false,
+}: {
+  ride: Ride;
+  onQuickJoin?: (rideId: number) => void;
+  joining?: boolean;
+}) {
   const isAuto = ride.vehicle_type === "AUTO_3";
-  const countdown =
+  const timeParts = formatTimePartsIST(ride.departure_time);
+  const compactCountdown =
     ride.status !== "COMPLETED" && ride.status !== "CANCELLED"
+      ? getCompactCountdown(ride.departure_time)
+      : null;
+  const fallbackCountdown =
+    !compactCountdown &&
+    ride.status !== "COMPLETED" &&
+    ride.status !== "CANCELLED"
       ? formatCountdown(ride.departure_time)
       : null;
+
+  const seatsLeft = Math.max(0, ride.total_seats - ride.seats_filled);
   const canJoin =
     !ride.my_status &&
     ["OPEN", "READY_TO_BOOK"].includes(ride.status) &&
-    ride.seats_filled < ride.total_seats;
+    seatsLeft > 0;
+
+  const avatarTone = AVATAR_TONES[ride.creator.id % AVATAR_TONES.length];
+  const sublineParts = [
+    ride.origin_hub.landmark_note || null,
+    isAuto ? "Auto" : "Cab",
+    ride.train_or_bus_note || `${ride.total_seats}-seater`,
+  ].filter(Boolean);
 
   return (
-    <Link href={`/rides/${ride.id}`} className="block group">
-      <Card className="transition-all group-hover:border-[#0F766E]/60 group-hover:shadow-sm">
-        <CardContent className="p-4 space-y-3">
-          {/* Top row: Badges & Per-Person Fare */}
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
-              <Badge variant={isAuto ? "amber" : "slate"}>
-                <CarFront className="h-3 w-3" />
-                {isAuto ? "Auto · 3 seats" : "Cab · 4 seats"}
-              </Badge>
-              {ride.gender_preference === "WOMEN_ONLY" && (
-                <Badge variant="pink">
-                  <Sparkles className="h-3 w-3" />
-                  Women Only
-                </Badge>
-              )}
-            </div>
+    <article className="group -mx-4 flex items-start gap-3.5 px-4 py-4 transition-colors hover:bg-[#f2f4f4]/50">
+      {/* Left Time Rail */}
+      <Link
+        href={`/rides/${ride.id}`}
+        className="flex w-14 shrink-0 flex-col items-start pt-0.5"
+      >
+        <span className="font-display tabular-nums text-[18px] font-bold leading-none text-[#191c1d]">
+          {timeParts.time}
+        </span>
+        <span className="mt-0.5 text-[11px] font-medium text-[#3e4947]">
+          {timeParts.period}
+          {timeParts.dayPrefix ? ` · ${timeParts.dayPrefix}` : ""}
+        </span>
+        {compactCountdown ? (
+          <span
+            className={cn(
+              "mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold",
+              compactCountdown.urgency === "soon"
+                ? "text-[#734700]"
+                : compactCountdown.urgency === "upcoming"
+                ? "text-[#005c55]"
+                : "text-[#3e4947]"
+            )}
+          >
+            {compactCountdown.urgency !== "later" && (
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  compactCountdown.urgency === "soon"
+                    ? "bg-[#945d00]"
+                    : "bg-[#0f766e]"
+                )}
+              />
+            )}
+            {compactCountdown.label}
+          </span>
+        ) : fallbackCountdown ? (
+          <span className="mt-1.5 text-[11px] font-medium text-[#3e4947]">
+            {fallbackCountdown}
+          </span>
+        ) : null}
+      </Link>
 
-            <div className="text-right shrink-0">
-              <div className="font-display tabular-nums text-xl font-extrabold leading-none text-[#005C55]">
-                ₹{ride.per_person_fare}
-                <span className="ml-0.5 font-sans text-[11px] font-semibold text-slate-500">
-                  /person
-                </span>
-              </div>
-              <div className="mt-0.5 tabular-nums text-[10px] font-medium text-slate-400">
-                Est. ₹{ride.estimated_total_fare} total
-              </div>
-            </div>
+      {/* Right Open Content */}
+      <div className="min-w-0 flex-1 space-y-2">
+        <Link
+          href={`/rides/${ride.id}`}
+          className="flex items-start justify-between gap-2"
+        >
+          <div className="min-w-0">
+            <p className="text-[14px] font-semibold leading-snug text-[#191c1d]">
+              {formatShortHubName(ride.origin_hub.name)}
+              <span className="mx-1 text-[#005c55]">→</span>
+              {formatShortHubName(ride.destination_hub.name)}
+            </p>
+            <p className="mt-0.5 truncate text-[12px] font-medium text-[#3e4947]">
+              {sublineParts.join(" · ")}
+            </p>
           </div>
 
-          {/* Route Strip */}
-          <div className="rounded-xl border border-slate-200/70 bg-[#F6F8F8] px-3 py-2.5">
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <Route className="h-4 w-4 shrink-0 text-[#0F766E]" />
-              <span className="line-clamp-1 flex-1">{ride.origin_hub.name}</span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              <span className="line-clamp-1 flex-1 text-right">
-                {ride.destination_hub.name}
-              </span>
-            </div>
-          </div>
-
-          {/* Departure & Visual Seat Dots */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-              <Clock className="h-3.5 w-3.5 text-[#0F766E]" />
-              <span>{formatDateTimeIST(ride.departure_time)}</span>
-              {countdown && (
-                <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F766E]">
-                  {countdown}
-                </span>
+          <div className="shrink-0 text-right">
+            <span className="font-display tabular-nums text-[18px] font-bold leading-none text-[#005c55]">
+              ₹{ride.per_person_fare}
+            </span>
+            <span
+              className={cn(
+                "mt-0.5 block tabular-nums text-[11px]",
+                ride.status === "COMPLETED" || ride.status === "CANCELLED"
+                  ? "font-medium text-[#3e4947]"
+                  : seatsLeft === 1
+                  ? "font-semibold text-[#734700]"
+                  : "font-medium text-[#3e4947]"
               )}
-            </div>
-
-            <div
-              className="flex items-center gap-1.5 font-semibold text-slate-700"
-              aria-label={`${ride.seats_filled} of ${ride.total_seats} seats filled`}
             >
-              <span className="flex items-center gap-1">
-                {Array.from({ length: ride.total_seats }).map((_, i) => (
-                  <span
-                    key={i}
-                    className={cn(
-                      "h-2.5 w-2.5 rounded-full transition-colors",
-                      i < ride.seats_filled ? "bg-[#0F766E]" : "bg-slate-200"
-                    )}
-                  />
-                ))}
-              </span>
-              <span className="tabular-nums text-[11px] text-slate-600">
-                {ride.seats_filled}/{ride.total_seats} seats
-              </span>
-            </div>
+              {ride.status === "COMPLETED"
+                ? "Completed"
+                : ride.status === "CANCELLED"
+                ? "Cancelled"
+                : ride.status === "BOOKED"
+                ? "Booked"
+                : seatsLeft === 0
+                ? "Full"
+                : seatsLeft === 1
+                ? "1 seat left"
+                : `${seatsLeft} seats left`}
+            </span>
           </div>
+        </Link>
 
-          {ride.train_or_bus_note && (
-            <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 border border-amber-200/70">
-              <TrainFront className="h-3.5 w-3.5 shrink-0 text-amber-700" />
-              <span className="truncate">{ride.train_or_bus_note}</span>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <Link
+            href={`/rides/${ride.id}`}
+            className="flex min-w-0 flex-1 items-center gap-1.5"
+          >
+            <div
+              className={cn(
+                "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold",
+                avatarTone
+              )}
+            >
+              {getInitials(ride.creator.name)}
             </div>
-          )}
+            <span className="truncate text-[12px] font-medium text-[#191c1d]">
+              {ride.creator.name}
+            </span>
+            {ride.creator.work_email_verified && (
+              <BadgeCheck
+                className="h-3.5 w-3.5 shrink-0 text-[#0f766e]"
+                aria-label="Verified work email"
+              />
+            )}
+            {ride.gender_preference === "WOMEN_ONLY" ? (
+              <span className="inline-flex shrink-0 items-center rounded bg-[#ffdad6]/85 px-1.5 py-0.5 text-[11px] font-semibold text-[#93000a]">
+                Women
+              </span>
+            ) : (
+              <span className="shrink-0 text-[12px] font-medium text-[#3e4947]">
+                · {ride.creator.completed_rides}{" "}
+                {ride.creator.completed_rides === 1 ? "ride" : "rides"}
+              </span>
+            )}
+          </Link>
 
-          {/* Footer: Owner reliability + Action / My status */}
-          <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
-            <div className="flex items-center gap-2 text-slate-600 min-w-0">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#A8ECE4]/60 text-[11px] font-extrabold text-[#005C55]">
-                {getInitials(ride.creator.name)}
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1 font-semibold text-slate-900 truncate">
-                  <span className="truncate">{ride.creator.name}</span>
-                  {ride.creator.work_email_verified && (
-                    <ShieldCheck
-                      className="h-3.5 w-3.5 shrink-0 text-[#0F766E]"
-                      aria-label="Verified work email"
-                    />
-                  )}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {ride.creator.completed_rides} rides completed
-                </div>
-              </div>
-            </div>
-
-            {ride.my_status ? (
-              <Badge
-                variant={
-                  ride.my_status === "CHECKED_IN" ||
-                  ride.my_status === "APPROVED"
-                    ? "emerald"
-                    : ride.my_status === "REQUESTED"
-                    ? "amber"
-                    : "slate"
-                }
+          {ride.my_status ? (
+            <Link
+              href={`/rides/${ride.id}`}
+              className={cn(
+                "shrink-0 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-all active:scale-95",
+                ride.my_status === "DECLINED" || ride.my_status === "NO_SHOW"
+                  ? "bg-[#e6e8e8] text-[#3e4947]"
+                  : "bg-[#a8ece4] text-[#266d67]"
+              )}
+            >
+              {ride.my_role === "OWNER"
+                ? "Your Ride"
+                : ride.my_status === "REQUESTED"
+                ? "Requested ✓"
+                : ride.my_status === "CHECKED_IN"
+                ? "Checked In ✓"
+                : ride.my_status === "APPROVED"
+                ? "Approved"
+                : ride.my_status.replace("_", " ")}
+            </Link>
+          ) : canJoin ? (
+            onQuickJoin ? (
+              <button
+                type="button"
+                disabled={joining}
+                onClick={() => onQuickJoin(ride.id)}
+                className="shrink-0 cursor-pointer rounded-full bg-[#0f766e] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-all hover:bg-[#005c55] active:scale-95 disabled:opacity-60"
               >
-                {ride.my_role === "OWNER"
-                  ? "Your Ride"
-                  : ride.my_status.replace("_", " ")}
-              </Badge>
-            ) : canJoin ? (
-              <span className="inline-flex items-center gap-1 rounded-xl bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white transition-colors group-hover:bg-[#0D5C56]">
-                Join Ride
-              </span>
-            ) : null}
-          </div>
-        </CardContent>
-      </Card>
-    </Link>
+                {joining ? "Joining..." : `Join · ₹${ride.per_person_fare}`}
+              </button>
+            ) : (
+              <Link
+                href={`/rides/${ride.id}`}
+                className="shrink-0 rounded-full bg-[#0f766e] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-all hover:bg-[#005c55] active:scale-95"
+              >
+                Join · ₹{ride.per_person_fare}
+              </Link>
+            )
+          ) : (
+            <Link
+              href={`/rides/${ride.id}`}
+              className="shrink-0 rounded-full bg-[#f2f4f4] px-3 py-1.5 text-[12px] font-semibold text-[#3e4947] transition-all hover:bg-[#eceeee]"
+            >
+              Details
+            </Link>
+          )}
+        </div>
+      </div>
+    </article>
   );
 }
-

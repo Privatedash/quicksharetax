@@ -76,11 +76,15 @@ async def _broadcast_ride_update(ride_id: int, event_type: str = "ride_updated")
     )
 
 
-def _matches_time_window(departure_time: datetime, time_window: Optional[str]) -> bool:
+def _matches_time_window(
+    departure_time: datetime,
+    time_window: Optional[str],
+    now_utc: Optional[datetime] = None,
+) -> bool:
     if not time_window or time_window == "all":
         return True
     dep_utc = _ensure_utc(departure_time)
-    now_utc = datetime.now(timezone.utc)
+    now_utc = now_utc or datetime.now(timezone.utc)
 
     if time_window == "next_2h":
         return (now_utc - timedelta(minutes=15)) <= dep_utc <= (now_utc + timedelta(hours=2))
@@ -94,6 +98,15 @@ def _matches_time_window(departure_time: datetime, time_window: Optional[str]) -
         # 4:00 PM to 8:00 PM IST
         return 16 * 60 <= minutes <= 20 * 60
     return True
+
+
+def _is_publicly_listable(ride: Ride, now_utc: datetime) -> bool:
+    if ride.status not in {RideStatus.OPEN, RideStatus.READY_TO_BOOK}:
+        return False
+    if _ensure_utc(ride.departure_time) <= now_utc:
+        return False
+    seats_filled = sum(1 for p in ride.participants if p.status in ACTIVE_SEAT_STATUSES)
+    return seats_filled < ride.total_seats
 
 
 @router.get("", response_model=list[RideOut])
@@ -130,13 +143,19 @@ async def list_rides(
         stmt = stmt.join(RideParticipant).where(RideParticipant.user_id == current_user.id)
     else:
         stmt = stmt.where(
-            Ride.status.in_([RideStatus.OPEN, RideStatus.READY_TO_BOOK, RideStatus.BOOKED])
+            Ride.status.in_([RideStatus.OPEN, RideStatus.READY_TO_BOOK])
         )
 
     res = await db.execute(stmt)
     rides = res.scalars().unique().all()
 
-    filtered = [r for r in rides if _matches_time_window(r.departure_time, time_window)]
+    now_utc = datetime.now(timezone.utc)
+    filtered = [
+        r
+        for r in rides
+        if (mine or _is_publicly_listable(r, now_utc))
+        and _matches_time_window(r.departure_time, time_window, now_utc)
+    ]
     return [ride_to_out(r, current_user) for r in filtered]
 
 
@@ -162,6 +181,13 @@ async def create_ride(
     if payload.origin_hub_id not in hubs or payload.destination_hub_id not in hubs:
         raise HTTPException(status_code=404, detail="Origin or destination hub not found")
 
+    dep_utc = _ensure_utc(payload.departure_time)
+    if dep_utc < datetime.now(timezone.utc) - timedelta(minutes=1):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Departure time must be in the future.",
+        )
+
     if payload.phone_whatsapp is not None:
         cleaned = payload.phone_whatsapp.strip()
         if cleaned:
@@ -172,7 +198,7 @@ async def create_ride(
         creator_id=current_user.id,
         origin_hub_id=payload.origin_hub_id,
         destination_hub_id=payload.destination_hub_id,
-        departure_time=_ensure_utc(payload.departure_time),
+        departure_time=dep_utc,
         train_or_bus_note=payload.train_or_bus_note.strip()
         if payload.train_or_bus_note
         else None,
@@ -220,6 +246,12 @@ async def request_seat(
         raise HTTPException(
             status_code=400,
             detail="This ride is no longer accepting seat requests.",
+        )
+
+    if _ensure_utc(ride.departure_time) <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=400,
+            detail="This ride's scheduled departure time has passed.",
         )
 
     if ride.creator_id == current_user.id:

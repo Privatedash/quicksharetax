@@ -3,10 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
-  ArrowUpDown,
-  MapPin,
-  MessageSquareText,
+  ArrowLeftRight,
+  BadgeCheck,
   Plus,
   Send,
   ShieldCheck,
@@ -16,12 +14,13 @@ import type { Hub, Message } from "@/lib/types";
 import { useAuth } from "@/components/auth-provider";
 import { useWebSocket } from "@/hooks/use-ws";
 import { SignInCard } from "@/components/dev-login-card";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
-import { cn, CORRIDOR_PRESETS, formatTimeIST } from "@/lib/utils";
+import {
+  cn,
+  CORRIDOR_PRESETS,
+  formatShortHubName,
+  formatTimeIST,
+  getInitials,
+} from "@/lib/utils";
 
 const QUICK_CORRIDOR_PROMPTS = [
   "Waiting at pickup for 1 more",
@@ -144,249 +143,276 @@ export default function CorridorCommunityPage() {
 
   const originHub = hubs.find((h) => String(h.id) === originId);
   const destHub = hubs.find((h) => String(h.id) === destId);
-  const postRideHref =
-    validCorridor
-      ? `/rides/new?origin=${originId}&dest=${destId}`
-      : "/rides/new";
+  const postRideHref = validCorridor
+    ? `/rides/new?origin=${originId}&dest=${destId}`
+    : "/rides/new";
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2 px-1">
-        <div>
-          <h1 className="font-display text-xl font-extrabold text-slate-900">
-            Corridor Community Feed
-          </h1>
-          <p className="text-xs text-slate-500">
-            Live public rush-hour chat per Kozhikode route.
-          </p>
-        </div>
-        <Link href={postRideHref} className="shrink-0">
-          <Button size="sm" variant="amber" className="font-bold">
-            <Plus className="h-4 w-4" />
-            Post Ride
-          </Button>
-        </Link>
-      </div>
-
-      {/* Corridor Selector */}
-      <Card>
-        <CardContent className="p-3.5 space-y-3">
-          <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
-            {CORRIDOR_PRESETS.map((p) => {
-              const o = hubs.find((h) => h.name.includes(p.originMatch));
-              const d = hubs.find((h) => h.name.includes(p.destMatch));
-              const active =
-                o && d && originId === String(o.id) && destId === String(d.id);
-              return (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => applyPreset(p.originMatch, p.destMatch)}
-                  className={cn(
-                    "shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold transition cursor-pointer",
-                    active
-                      ? "border-[#0F766E] bg-[#0F766E] text-white"
-                      : "border-teal-200 bg-teal-50/70 text-[#005C55] hover:bg-teal-100/70"
-                  )}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
+    <div className="bg-white">
+      {/* 1. Spatial Corridor Pulse Header */}
+      <section className="relative w-full overflow-hidden bg-gradient-to-br from-[#00201d] via-[#005c55] to-[#0f766e] px-4 pt-3.5 pb-9 text-white">
+        <div className="relative z-10 mb-3.5 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2 w-2">
+              {connected && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#ffb95f] opacity-75" />
+              )}
+              <span
+                className={cn(
+                  "relative inline-flex h-2 w-2 rounded-full",
+                  connected ? "bg-[#ffb95f]" : "bg-white/50"
+                )}
+              />
+            </span>
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#a3faef]">
+              Corridors · {connected ? "Live Pulse" : "Connecting"}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex-1 space-y-2">
-              <div>
-                <Label htmlFor="corr-origin" className="sr-only">
-                  From Hub
-                </Label>
-                <div className="relative">
-                  <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#0F766E]" />
-                  <Select
-                    id="corr-origin"
-                    className="pl-9"
-                    value={originId}
-                    onChange={(e) => setOriginId(e.target.value)}
-                  >
-                    {hubs.map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {h.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              </div>
-              <div>
-                <Label htmlFor="corr-dest" className="sr-only">
-                  To Hub
-                </Label>
-                <div className="relative">
-                  <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#F59E0B]" />
-                  <Select
-                    id="corr-dest"
-                    className="pl-9"
-                    value={destId}
-                    onChange={(e) => setDestId(e.target.value)}
-                  >
-                    {hubs.map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {h.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              onClick={swapHubs}
-              className="h-11 w-11 shrink-0 rounded-full"
-              title="Swap corridor direction"
-              aria-label="Swap corridor hubs"
+            <Link
+              href={postRideHref}
+              aria-label="Post a shared ride"
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-2.5 text-[12px] font-bold text-[#191c1d] shadow-md transition-all hover:bg-[#a8ece4] active:scale-95"
             >
-              <ArrowUpDown className="h-4 w-4 text-[#0F766E]" />
-            </Button>
-          </div>
+              <Plus className="h-3.5 w-3.5 text-[#005c55]" strokeWidth={2.5} />
+              <span>Ride</span>
+            </Link>
 
-          {!validCorridor && originId && (
-            <p className="text-xs font-semibold text-rose-700">
-              Select two different hubs to join a corridor room.
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Live Chat Room */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center justify-between gap-2 text-xs font-bold">
-            <span className="flex items-center gap-1.5 truncate text-slate-800">
-              <MessageSquareText className="h-4 w-4 shrink-0 text-[#0F766E]" />
-              <span className="truncate">{originHub?.name || "Origin"}</span>
-              <ArrowRight className="h-3 w-3 shrink-0 text-slate-400" />
-              <span className="truncate">{destHub?.name || "Dest"}</span>
-            </span>
-            <span
+            <Link
+              href="/profile"
+              aria-label={
+                user ? `Commuter profile ${user.name}` : "Sign in to QuickShare"
+              }
               className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
-                connected
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  : "bg-slate-100 text-slate-500 border border-slate-200"
+                "relative flex h-8 items-center justify-center rounded-full border border-white/30 bg-[#00201d]/60 text-[12px] font-bold text-white backdrop-blur-sm transition-all hover:bg-[#00201d]/80",
+                user ? "w-8" : "px-2.5"
               )}
             >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  connected ? "bg-emerald-600" : "bg-slate-400"
-                )}
-              />
-              {connected ? "Live" : "Offline"}
-            </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {error && (
-            <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-              {error}
-            </div>
-          )}
-
-          <div className="h-80 space-y-2.5 overflow-y-auto rounded-xl border border-slate-100 bg-[#F6F8F8] p-3">
-            {loading ? (
-              <div className="py-12 text-center text-xs text-slate-400">
-                Loading messages...
-              </div>
-            ) : messages.length === 0 ? (
-              <div className="py-10 text-center space-y-1.5">
-                <p className="text-xs font-semibold text-slate-600">
-                  No messages on this corridor yet
-                </p>
-                <p className="text-[11px] text-slate-400">
-                  Example: &ldquo;3 of us at Plat. 1 waiting for 1 more to UL
-                  CyberPark&rdquo;
-                </p>
-              </div>
-            ) : (
-              messages.map((m) => {
-                const isMine = m.sender_id === user?.id;
-                return (
-                  <div
-                    key={m.id}
-                    className={cn(
-                      "flex flex-col max-w-[85%]",
-                      isMine ? "ml-auto items-end" : "items-start"
-                    )}
-                  >
-                    <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-                      <span>{isMine ? "You" : m.sender.name}</span>
-                      {m.sender.work_email_verified && (
-                        <ShieldCheck className="h-3 w-3 text-[#0F766E]" />
-                      )}
-                      <span>• {formatTimeIST(m.created_at)}</span>
-                    </div>
-                    <div
-                      className={cn(
-                        "rounded-2xl px-3 py-2 text-xs leading-relaxed",
-                        isMine
-                          ? "bg-[#0F766E] text-white rounded-br-xs"
-                          : "bg-white border border-slate-200 text-slate-900 rounded-bl-xs"
-                      )}
-                    >
-                      {m.content}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-            <div ref={chatEndRef} />
+              {user ? (
+                <>
+                  <span>{getInitials(user.name)}</span>
+                  {user.work_email_verified && (
+                    <ShieldCheck
+                      className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-[#005c55] text-[#a3faef]"
+                      aria-label="Verified work email"
+                    />
+                  )}
+                </>
+              ) : (
+                <span>Sign In</span>
+              )}
+            </Link>
           </div>
+        </div>
 
-          {user ? (
-            <div className="space-y-2">
-              <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
-                {QUICK_CORRIDOR_PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    disabled={!validCorridor}
-                    onClick={() => sendMessageContent(prompt)}
-                    className="shrink-0 rounded-full border border-slate-200 bg-[#F6F8F8] px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-teal-300 hover:bg-teal-50/50 cursor-pointer disabled:opacity-50"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-              <form onSubmit={handleSend} className="flex gap-2">
-                <Input
-                  placeholder="e.g. 2 of us at Platform 1 heading to Cyberpark..."
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  disabled={!validCorridor}
-                  maxLength={1000}
-                />
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="h-12 w-12 shrink-0 rounded-2xl"
-                  disabled={!validCorridor || !chatInput.trim()}
-                  aria-label="Send corridor message"
-                >
-                  <Send className="h-4 w-4" />
-                </Button>
-              </form>
+        <div className="relative z-10 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="font-display truncate text-[20px] font-bold text-white">
+              {originHub ? formatShortHubName(originHub.name) : "Origin"} →{" "}
+              {destHub ? formatShortHubName(destHub.name) : "Destination"}
+            </h1>
+            <p className="mt-0.5 text-[12px] text-[#a3faef]">
+              Live public rush-hour chat · {messages.length}{" "}
+              {messages.length === 1 ? "update" : "updates"}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Borderless Sheet */}
+      <div className="relative z-20 -mt-5 rounded-t-3xl bg-white px-4 pt-3.5">
+        <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[#bdc9c6]/60" />
+
+        {/* Inline From -> To Selector */}
+        <div className="mb-3 flex items-center gap-1.5 rounded-full bg-[#f2f4f4] px-3 py-1.5">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[#0f766e]" />
+          <select
+            id="corr-origin"
+            aria-label="From hub"
+            value={originId}
+            onChange={(e) => setOriginId(e.target.value)}
+            className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-[12px] font-semibold text-[#191c1d] focus:outline-none focus:ring-0"
+          >
+            {hubs.map((h) => (
+              <option key={h.id} value={h.id}>
+                {formatShortHubName(h.name)}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={swapHubs}
+            aria-label="Swap corridor hubs"
+            title="Swap corridor direction"
+            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#005c55] transition-all hover:bg-[#eceeee] active:scale-90"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+          </button>
+
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[#945d00]" />
+          <select
+            id="corr-dest"
+            aria-label="To hub"
+            value={destId}
+            onChange={(e) => setDestId(e.target.value)}
+            className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-[12px] font-semibold text-[#191c1d] focus:outline-none focus:ring-0"
+          >
+            {hubs.map((h) => (
+              <option key={h.id} value={h.id}>
+                {formatShortHubName(h.name)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Underline Corridor Tabs */}
+        <div className="no-scrollbar mb-4 flex items-center gap-5 overflow-x-auto border-b border-[#bdc9c6]/40">
+          {CORRIDOR_PRESETS.map((preset) => {
+            const o = hubs.find((h) => h.name.includes(preset.originMatch));
+            const d = hubs.find((h) => h.name.includes(preset.destMatch));
+            const active = Boolean(
+              o && d && originId === String(o.id) && destId === String(d.id)
+            );
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => applyPreset(preset.originMatch, preset.destMatch)}
+                className={cn(
+                  "shrink-0 cursor-pointer border-b-2 pb-2.5 text-[12px] transition-all",
+                  active
+                    ? "border-[#005c55] font-bold text-[#005c55]"
+                    : "border-transparent font-medium text-[#3e4947] hover:text-[#191c1d]"
+                )}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {!validCorridor && originId && (
+          <div className="mb-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+            Select two different hubs to join a corridor room.
+          </div>
+        )}
+
+        {error && (
+          <div className="mb-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {/* Open Public Rush-Hour Stream */}
+        <div className="space-y-3.5">
+          {loading ? (
+            <div className="space-y-3 py-6 animate-pulse" aria-busy="true">
+              <div className="h-12 w-3/4 rounded-2xl bg-[#f2f4f4]" />
+              <div className="ml-auto h-10 w-2/3 rounded-2xl bg-[#eceeee]" />
+              <div className="h-12 w-4/5 rounded-2xl bg-[#f2f4f4]" />
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="space-y-1.5 py-10 text-center">
+              <p className="text-[14px] font-semibold text-[#191c1d]">
+                No messages on this corridor yet
+              </p>
+              <p className="text-[12px] text-[#3e4947]">
+                Example: &ldquo;3 of us at Plat. 1 waiting for 1 more to UL
+                CyberPark&rdquo;
+              </p>
             </div>
           ) : (
-            <div className="pt-1">
-              <SignInCard />
-            </div>
+            messages.map((m) => {
+              const isMine = m.sender_id === user?.id;
+              return (
+                <div
+                  key={m.id}
+                  className={cn(
+                    "flex max-w-[88%] flex-col",
+                    isMine ? "ml-auto items-end" : "items-start"
+                  )}
+                >
+                  {!isMine && (
+                    <div className="mb-1 flex items-center gap-1 px-1">
+                      <span className="text-[12px] font-semibold text-[#191c1d]">
+                        {m.sender.name}
+                      </span>
+                      {m.sender.work_email_verified && (
+                        <BadgeCheck className="h-3.5 w-3.5 text-[#0f766e]" />
+                      )}
+                      <span className="text-[12px] text-[#3e4947]">
+                        · {formatTimeIST(m.created_at)}
+                      </span>
+                    </div>
+                  )}
+                  <div
+                    className={cn(
+                      "px-3.5 py-2.5 text-[14px] leading-snug",
+                      isMine
+                        ? "rounded-2xl rounded-tr-sm bg-[#0f766e] text-white"
+                        : "rounded-2xl rounded-tl-sm bg-[#f2f4f4] text-[#191c1d]"
+                    )}
+                  >
+                    {m.content}
+                  </div>
+                  {isMine && (
+                    <span className="mt-1 px-1 text-[11px] text-[#3e4947]">
+                      You · {formatTimeIST(m.created_at)}
+                    </span>
+                  )}
+                </div>
+              );
+            })
           )}
-        </CardContent>
-      </Card>
+          <div ref={chatEndRef} />
+        </div>
+
+        {!user && (
+          <div className="mt-5 pb-4">
+            <SignInCard />
+          </div>
+        )}
+      </div>
+
+      {/* Floating Composer Docked Above Bottom Nav */}
+      {user && (
+        <div className="fixed bottom-[64px] left-1/2 z-40 w-full max-w-md -translate-x-1/2 border-t border-[#bdc9c6]/30 bg-white/95 px-4 py-2 backdrop-blur-md">
+          <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto">
+            {QUICK_CORRIDOR_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={!validCorridor}
+                onClick={() => sendMessageContent(prompt)}
+                className="shrink-0 cursor-pointer rounded-full bg-[#f2f4f4] px-2.5 py-1 text-[11px] font-semibold text-[#3e4947] transition-all hover:bg-[#eceeee] disabled:opacity-50"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+          <form onSubmit={handleSend} className="flex items-center gap-2">
+            <input
+              type="text"
+              className="h-10 flex-1 rounded-full border-0 bg-[#f2f4f4] px-4 text-[14px] text-[#191c1d] placeholder:text-[#3e4947] focus:outline-none focus:ring-2 focus:ring-[#0f766e]"
+              placeholder="Share pickup spot or seat count..."
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              disabled={!validCorridor}
+              maxLength={1000}
+            />
+            <button
+              aria-label="Send corridor message"
+              type="submit"
+              disabled={!validCorridor || !chatInput.trim()}
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#0f766e] text-white transition-all hover:bg-[#005c55] active:scale-95 disabled:opacity-50"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
-
