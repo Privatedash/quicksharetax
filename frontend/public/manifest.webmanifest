@@ -1,0 +1,19 @@
+{
+  "name": "Kozhikode QuickShare",
+  "short_name": "QuickShare",
+  "description": "Coordinate and split auto & cab fares across Kozhikode transit hubs and tech parks.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+
