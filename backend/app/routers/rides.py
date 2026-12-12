@@ -23,6 +23,7 @@ from app.models import (
     User,
     VehicleType,
 )
+from app.rate_limit import write_limiter
 from app.schemas import (
     BookingDetailsUpdate,
     BookRideRequest,
@@ -31,8 +32,11 @@ from app.schemas import (
     RideCreate,
     RideDetailOut,
     RideOut,
+    ShareNumberRequest,
+    ensure_utc,
 )
 from app.serializers import (
+    ACTIVE_RIDE_STATUSES,
     ACTIVE_SEAT_STATUSES,
     ride_to_detail_out,
     ride_to_out,
@@ -42,12 +46,6 @@ from app.ws import ws_manager
 router = APIRouter(prefix="/api/rides", tags=["rides"])
 
 IST = timezone(timedelta(hours=5, minutes=30))
-
-
-def _ensure_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
 
 
 async def _get_ride_or_404(db: AsyncSession, ride_id: int) -> Ride:
@@ -83,7 +81,7 @@ def _matches_time_window(
 ) -> bool:
     if not time_window or time_window == "all":
         return True
-    dep_utc = _ensure_utc(departure_time)
+    dep_utc = ensure_utc(departure_time)
     now_utc = now_utc or datetime.now(timezone.utc)
 
     if time_window == "next_2h":
@@ -103,7 +101,7 @@ def _matches_time_window(
 def _is_publicly_listable(ride: Ride, now_utc: datetime) -> bool:
     if ride.status not in {RideStatus.OPEN, RideStatus.READY_TO_BOOK}:
         return False
-    if _ensure_utc(ride.departure_time) <= now_utc:
+    if ensure_utc(ride.departure_time) <= now_utc:
         return False
     seats_filled = sum(1 for p in ride.participants if p.status in ACTIVE_SEAT_STATUSES)
     return seats_filled < ride.total_seats
@@ -165,6 +163,8 @@ async def create_ride(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await write_limiter.check(f"ride-create:{current_user.id}")
+
     if payload.gender_preference == GenderPreference.WOMEN_ONLY and current_user.gender != Gender.FEMALE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -181,17 +181,12 @@ async def create_ride(
     if payload.origin_hub_id not in hubs or payload.destination_hub_id not in hubs:
         raise HTTPException(status_code=404, detail="Origin or destination hub not found")
 
-    dep_utc = _ensure_utc(payload.departure_time)
+    dep_utc = ensure_utc(payload.departure_time)
     if dep_utc < datetime.now(timezone.utc) - timedelta(minutes=1):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Departure time must be in the future.",
         )
-
-    if payload.phone_whatsapp is not None:
-        cleaned = payload.phone_whatsapp.strip()
-        if cleaned:
-            current_user.phone_whatsapp = cleaned
 
     total_seats = 3 if payload.vehicle_type == VehicleType.AUTO_3 else 4
     ride = Ride(
@@ -216,6 +211,7 @@ async def create_ride(
         user_id=current_user.id,
         role=ParticipantRole.OWNER,
         status=ParticipantStatus.CHECKED_IN,
+        phone_shared=False,
     )
     db.add(owner_participant)
     await db.commit()
@@ -231,6 +227,17 @@ async def get_ride(
     current_user: Optional[User] = Depends(get_optional_user),
 ):
     ride = await _get_ride_or_404(db, ride_id)
+    my_participant = (
+        next((p for p in ride.participants if current_user and p.user_id == current_user.id), None)
+        if current_user
+        else None
+    )
+    now_utc = datetime.now(timezone.utc)
+
+    # Prevent others/strangers from viewing past, completed, cancelled, booked, or full rides.
+    if my_participant is None and not _is_publicly_listable(ride, now_utc):
+        raise HTTPException(status_code=404, detail="Ride not found")
+
     return ride_to_detail_out(ride, current_user)
 
 
@@ -240,6 +247,7 @@ async def request_seat(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await write_limiter.check(f"ride-req:{current_user.id}")
     ride = await _get_ride_or_404(db, ride_id)
 
     if ride.status not in {RideStatus.OPEN, RideStatus.READY_TO_BOOK}:
@@ -248,7 +256,7 @@ async def request_seat(
             detail="This ride is no longer accepting seat requests.",
         )
 
-    if _ensure_utc(ride.departure_time) <= datetime.now(timezone.utc):
+    if ensure_utc(ride.departure_time) <= datetime.now(timezone.utc):
         raise HTTPException(
             status_code=400,
             detail="This ride's scheduled departure time has passed.",
@@ -280,6 +288,7 @@ async def request_seat(
             user_id=current_user.id,
             role=ParticipantRole.RIDER,
             status=ParticipantStatus.REQUESTED,
+            phone_shared=False,
         )
     )
     await db.commit()
@@ -308,15 +317,68 @@ async def respond_to_request(
     if target is None or target.role == ParticipantRole.OWNER:
         raise HTTPException(status_code=404, detail="Rider request not found.")
 
+    if target.status != ParticipantStatus.REQUESTED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot respond to rider in {target.status.value} state.",
+        )
+
     if payload.action == "APPROVE":
         active_count = sum(1 for p in ride.participants if p.status in ACTIVE_SEAT_STATUSES)
-        if target.status not in ACTIVE_SEAT_STATUSES and active_count >= ride.total_seats:
+        if active_count >= ride.total_seats:
             raise HTTPException(status_code=400, detail="No empty seats remaining.")
         target.status = ParticipantStatus.APPROVED
         if ride.status == RideStatus.READY_TO_BOOK:
             ride.status = RideStatus.OPEN
     else:
         target.status = ParticipantStatus.DECLINED
+        target.phone_shared = False
+
+    await db.commit()
+    await _broadcast_ride_update(ride_id)
+    if payload.action == "DECLINE":
+        await ws_manager.evict_user(f"ride:{ride_id}", user_id)
+
+    updated = await _get_ride_or_404(db, ride_id)
+    return ride_to_detail_out(updated, current_user)
+
+
+@router.post("/{ride_id}/share-number", response_model=RideDetailOut)
+async def share_phone_number(
+    ride_id: int,
+    payload: ShareNumberRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await write_limiter.check(f"share-num:{current_user.id}")
+    ride = await _get_ride_or_404(db, ride_id)
+    if ride.status not in ACTIVE_RIDE_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail="Phone sharing is only available on active rides.",
+        )
+
+    participant = next((p for p in ride.participants if p.user_id == current_user.id), None)
+    if participant is None or (
+        participant.role != ParticipantRole.OWNER
+        and participant.status not in ACTIVE_SEAT_STATUSES
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only approved ride participants can share their number.",
+        )
+
+    if payload.share:
+        if payload.phone_whatsapp:
+            current_user.phone_whatsapp = payload.phone_whatsapp
+        if not current_user.phone_whatsapp:
+            raise HTTPException(
+                status_code=400,
+                detail="Please enter your WhatsApp number before sharing.",
+            )
+        participant.phone_shared = True
+    else:
+        participant.phone_shared = False
 
     await db.commit()
     await _broadcast_ride_update(ride_id)
@@ -344,8 +406,6 @@ async def checkin_at_pickup(
 
     participant.status = ParticipantStatus.CHECKED_IN
 
-    # If all approved riders are now checked in and at least 2 people are checked in,
-    # mark ride READY_TO_BOOK if currently OPEN.
     remaining_approved = [
         p
         for p in ride.participants
@@ -377,18 +437,32 @@ async def mark_no_show(
     if ride.creator_id != current_user.id:
         raise HTTPException(status_code=403, detail="Only the ride owner can mark a no-show.")
 
+    if ride.status not in ACTIVE_RIDE_STATUSES:
+        raise HTTPException(status_code=400, detail="Ride is already finished or cancelled.")
+
+    if datetime.now(timezone.utc) < ensure_utc(ride.departure_time) - timedelta(minutes=15):
+        raise HTTPException(
+            status_code=400,
+            detail="No-show can only be marked within 15 minutes of departure or later.",
+        )
+
     target = next((p for p in ride.participants if p.user_id == user_id), None)
     if target is None or target.role == ParticipantRole.OWNER:
         raise HTTPException(status_code=404, detail="Rider not found.")
 
-    if target.status != ParticipantStatus.NO_SHOW:
-        was_approved = target.status == ParticipantStatus.APPROVED
-        target.status = ParticipantStatus.NO_SHOW
-        if was_approved:
-            target.user.no_show_count += 1
+    if target.status != ParticipantStatus.APPROVED:
+        raise HTTPException(
+            status_code=400,
+            detail="Only approved riders who have not checked in can be marked as no-show.",
+        )
+
+    target.status = ParticipantStatus.NO_SHOW
+    target.phone_shared = False
+    target.user.no_show_count += 1
 
     await db.commit()
     await _broadcast_ride_update(ride_id)
+    await ws_manager.evict_user(f"ride:{ride_id}", user_id)
 
     updated = await _get_ride_or_404(db, ride_id)
     return ride_to_detail_out(updated, current_user)
@@ -469,9 +543,14 @@ async def complete_ride(
     for p in checked_in:
         p.user.completed_rides += 1
 
+    # Revoke phone sharing on ride completion.
+    for p in ride.participants:
+        p.phone_shared = False
+
     ride.status = RideStatus.COMPLETED
     await db.commit()
     await _broadcast_ride_update(ride_id)
+    await ws_manager.close_room(f"ride:{ride_id}")
 
     updated = await _get_ride_or_404(db, ride_id)
     divisor = max(1, len(checked_in))
@@ -496,10 +575,13 @@ async def cancel_ride(
     if ride.status in {RideStatus.COMPLETED, RideStatus.CANCELLED}:
         raise HTTPException(status_code=400, detail="Ride is already completed or cancelled.")
 
+    for p in ride.participants:
+        p.phone_shared = False
+
     ride.status = RideStatus.CANCELLED
     await db.commit()
     await _broadcast_ride_update(ride_id)
+    await ws_manager.close_room(f"ride:{ride_id}")
 
     updated = await _get_ride_or_404(db, ride_id)
     return ride_to_detail_out(updated, current_user)
-

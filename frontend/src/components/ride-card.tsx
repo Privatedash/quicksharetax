@@ -9,6 +9,7 @@ import {
   formatShortHubName,
   formatTimePartsIST,
   getInitials,
+  parseUtcDate,
 } from "@/lib/utils";
 import type { Ride } from "@/lib/types";
 
@@ -23,7 +24,7 @@ function getCompactCountdown(iso: string): {
   label: string;
   urgency: "soon" | "upcoming" | "later";
 } | null {
-  const diffMs = new Date(iso).getTime() - Date.now();
+  const diffMs = parseUtcDate(iso).getTime() - Date.now();
   if (!Number.isFinite(diffMs)) return null;
   const diffMin = Math.round(diffMs / 60000);
   if (diffMin < -15 || diffMin > 180) return null;

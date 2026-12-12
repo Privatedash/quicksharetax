@@ -56,11 +56,25 @@ export const api = {
   // Auth
   getMe: () => request<UserMe>("/auth/me"),
   getWsToken: () => request<{ ws_token: string }>("/auth/ws-token"),
-  googleExchange: (id_token: string) =>
-    request<{ user: UserMe; ws_token: string }>("/auth/google", {
+  googleExchangeServer: async (): Promise<{
+    user: UserMe;
+    ws_token: string;
+  }> => {
+    const res = await fetch("/api/auth/exchange", {
       method: "POST",
-      body: JSON.stringify({ id_token }),
-    }),
+      credentials: "include",
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new ApiError(
+        typeof data?.detail === "string"
+          ? data.detail
+          : `Request failed (${res.status})`,
+        res.status
+      );
+    }
+    return res.json() as Promise<{ user: UserMe; ws_token: string }>;
+  },
   devLogin: (payload: {
     email: string;
     name: string;
@@ -74,12 +88,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  deleteMe: () => request<{ ok: boolean }>("/auth/me", { method: "DELETE" }),
   updateProfile: (payload: {
     name?: string;
     gender?: Gender;
     phone_whatsapp?: string;
     workplace_hub_id?: number | null;
-    work_email_verified?: boolean;
   }) =>
     request<UserMe>("/auth/me", {
       method: "PATCH",
@@ -114,7 +128,6 @@ export const api = {
     vehicle_type: VehicleType;
     estimated_total_fare: number;
     gender_preference: GenderPreference;
-    phone_whatsapp?: string;
   }) =>
     request<RideDetail>("/rides", {
       method: "POST",
@@ -132,6 +145,15 @@ export const api = {
     request<RideDetail>(`/rides/${rideId}/participants/${userId}/respond`, {
       method: "POST",
       body: JSON.stringify({ action }),
+    }),
+
+  sharePhoneNumber: (
+    rideId: number,
+    payload: { share: boolean; phone_whatsapp?: string }
+  ) =>
+    request<RideDetail>(`/rides/${rideId}/share-number`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 
   checkIn: (rideId: number) =>
@@ -196,4 +218,3 @@ export const api = {
       body: JSON.stringify({ content }),
     }),
 };
-

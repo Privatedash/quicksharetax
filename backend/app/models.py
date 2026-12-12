@@ -160,6 +160,7 @@ class RideParticipant(Base):
     )
     role: Mapped[ParticipantRole] = mapped_column(Enum(ParticipantRole), nullable=False)
     status: Mapped[ParticipantStatus] = mapped_column(Enum(ParticipantStatus), nullable=False)
+    phone_shared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

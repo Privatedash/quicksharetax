@@ -27,18 +27,18 @@ export interface Hub {
 export interface UserPublic {
   id: number;
   name: string;
-  avatar_url: string | null;
-  gender: Gender;
-  workplace_hub_id: number | null;
   work_email_verified: boolean;
   completed_rides: number;
-  no_show_count: number;
-  phone_whatsapp: string | null;
 }
 
 export interface UserMe extends UserPublic {
   email: string;
+  avatar_url: string | null;
+  gender: Gender;
+  phone_whatsapp: string | null;
+  workplace_hub_id: number | null;
   workplace_hub: Hub | null;
+  no_show_count: number;
   created_at: string;
 }
 
@@ -75,6 +75,8 @@ export interface Participant {
   status: ParticipantStatus;
   updated_at: string;
   user: UserPublic;
+  phone_shared: boolean;
+  shared_phone: string | null;
 }
 
 export interface RideDetail extends Ride {
@@ -100,4 +102,3 @@ export interface Message {
 }
 
 export type TimeWindow = "next_2h" | "morning_rush" | "evening_rush" | "all";
-

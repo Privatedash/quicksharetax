@@ -1,19 +1,30 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
     clear_session_cookie,
     create_session_token,
+    create_ws_token,
     get_current_user,
     set_session_cookie,
     verify_google_token,
 )
 from app.config import settings
 from app.database import get_db
-from app.models import Hub, User
+from app.models import (
+    GenderPreference,
+    Hub,
+    ParticipantRole,
+    ParticipantStatus,
+    Ride,
+    RideParticipant,
+    RideStatus,
+    User,
+)
+from app.rate_limit import auth_limiter, client_ip
 from app.schemas import (
     AuthResponse,
     DevLoginRequest,
@@ -29,9 +40,11 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post("/google", response_model=AuthResponse)
 async def google_login(
     payload: GoogleAuthRequest,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    await auth_limiter.check(f"google:{client_ip(request)}")
     idinfo = verify_google_token(payload.id_token)
     email = idinfo["email"].lower().strip()
     name = idinfo.get("name") or email.split("@")[0]
@@ -51,14 +64,15 @@ async def google_login(
     await db.commit()
     await db.refresh(user)
 
-    token = create_session_token(user.id)
-    set_session_cookie(response, token)
-    return AuthResponse(user=user_to_me(user), ws_token=token)
+    session_token = create_session_token(user.id)
+    set_session_cookie(response, session_token)
+    return AuthResponse(user=user_to_me(user), ws_token=create_ws_token(user.id))
 
 
 @router.post("/dev-login", response_model=AuthResponse)
 async def dev_login(
     payload: DevLoginRequest,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
@@ -68,6 +82,7 @@ async def dev_login(
             detail="DEV_LOGIN is disabled",
         )
 
+    await auth_limiter.check(f"dev:{client_ip(request)}")
     email = payload.email.lower().strip()
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
@@ -95,9 +110,9 @@ async def dev_login(
     await db.commit()
     await db.refresh(user)
 
-    token = create_session_token(user.id)
-    set_session_cookie(response, token)
-    return AuthResponse(user=user_to_me(user), ws_token=token)
+    session_token = create_session_token(user.id)
+    set_session_cookie(response, session_token)
+    return AuthResponse(user=user_to_me(user), ws_token=create_ws_token(user.id))
 
 
 @router.post("/logout")
@@ -113,7 +128,7 @@ async def get_me(current_user: User = Depends(get_current_user)):
 
 @router.get("/ws-token")
 async def get_ws_token(current_user: User = Depends(get_current_user)):
-    return {"ws_token": create_session_token(current_user.id, expires_minutes=60 * 12)}
+    return {"ws_token": create_ws_token(current_user.id)}
 
 
 @router.patch("/me", response_model=UserMe)
@@ -124,22 +139,73 @@ async def update_me(
 ):
     if payload.name is not None:
         current_user.name = payload.name.strip()
-    if payload.gender is not None:
-        current_user.gender = payload.gender
-    if payload.phone_whatsapp is not None:
-        cleaned = payload.phone_whatsapp.strip()
-        current_user.phone_whatsapp = cleaned or None
-    if payload.workplace_hub_id is not None:
-        hub_res = await db.execute(
-            select(Hub).where(Hub.id == payload.workplace_hub_id, Hub.is_active == True)
+
+    if payload.gender is not None and payload.gender != current_user.gender:
+        active_women_ride = await db.execute(
+            select(RideParticipant.id)
+            .join(Ride, Ride.id == RideParticipant.ride_id)
+            .where(
+                RideParticipant.user_id == current_user.id,
+                Ride.gender_preference == GenderPreference.WOMEN_ONLY,
+                Ride.status.in_(
+                    [RideStatus.OPEN, RideStatus.READY_TO_BOOK, RideStatus.BOOKED]
+                ),
+                (
+                    (RideParticipant.role == ParticipantRole.OWNER)
+                    | (
+                        RideParticipant.status.in_(
+                            [
+                                ParticipantStatus.REQUESTED,
+                                ParticipantStatus.APPROVED,
+                                ParticipantStatus.CHECKED_IN,
+                            ]
+                        )
+                    )
+                ),
+            )
+            .limit(1)
         )
-        if hub_res.scalar_one_or_none() is None:
-            raise HTTPException(status_code=404, detail="Workplace hub not found")
-        current_user.workplace_hub_id = payload.workplace_hub_id
-    if payload.work_email_verified is not None:
-        current_user.work_email_verified = payload.work_email_verified
+        if active_women_ride.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot change gender while participating in an active Women-Only ride.",
+            )
+        current_user.gender = payload.gender
+
+    if "phone_whatsapp" in payload.model_fields_set:
+        current_user.phone_whatsapp = payload.phone_whatsapp
+        if payload.phone_whatsapp is None:
+            await db.execute(
+                update(RideParticipant)
+                .where(RideParticipant.user_id == current_user.id)
+                .values(phone_shared=False)
+            )
+
+    if "workplace_hub_id" in payload.model_fields_set:
+        if payload.workplace_hub_id is None:
+            current_user.workplace_hub_id = None
+        else:
+            hub_res = await db.execute(
+                select(Hub).where(
+                    Hub.id == payload.workplace_hub_id, Hub.is_active == True
+                )
+            )
+            if hub_res.scalar_one_or_none() is None:
+                raise HTTPException(status_code=404, detail="Workplace hub not found")
+            current_user.workplace_hub_id = payload.workplace_hub_id
 
     await db.commit()
     await db.refresh(current_user)
     return user_to_me(current_user)
 
+
+@router.delete("/me")
+async def delete_me(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await db.delete(current_user)
+    await db.commit()
+    clear_session_cookie(response)
+    return {"ok": True}

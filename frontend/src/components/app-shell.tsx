@@ -5,16 +5,16 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   CarFront,
+  Compass,
   MessageSquareText,
-  PlusCircle,
   UserCircle2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Rides", icon: CarFront },
+  { href: "/", label: "Explore", icon: Compass },
   { href: "/community", label: "Corridors", icon: MessageSquareText },
-  { href: "/rides/new", label: "Post Ride", icon: PlusCircle },
+  { href: "/my-rides", label: "My Rides", icon: CarFront },
   { href: "/profile", label: "Profile", icon: UserCircle2 },
 ];
 
@@ -47,6 +47,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 item.href === "/"
                   ? pathname === "/" ||
                     (pathname.startsWith("/rides/") && pathname !== "/rides/new")
+                  : item.href === "/my-rides"
+                  ? pathname.startsWith("/my-rides") ||
+                    pathname === "/rides/new"
                   : pathname.startsWith(item.href);
               return (
                 <Link

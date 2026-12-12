@@ -16,32 +16,45 @@ export function getWsBaseUrl(): string {
 interface UseWsOptions {
   path: string | null;
   token?: string | null;
+  getToken?: () => Promise<string | null>;
   onMessage: (data: Record<string, unknown>) => void;
 }
 
-export function useWebSocket({ path, token, onMessage }: UseWsOptions) {
+export function useWebSocket({
+  path,
+  token,
+  getToken,
+  onMessage,
+}: UseWsOptions) {
   const [connected, setConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const onMessageRef = useRef(onMessage);
+  const getTokenRef = useRef(getToken);
   onMessageRef.current = onMessage;
+  getTokenRef.current = getToken;
 
   useEffect(() => {
-    if (!path) return;
+    if (!path || (!token && !getTokenRef.current)) return;
 
     let cancelled = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const connect = () => {
+    const connect = async () => {
       if (cancelled) return;
-      const base = getWsBaseUrl();
-      const sep = path.includes("?") ? "&" : "?";
-      const url = token ? `${base}${path}${sep}token=${encodeURIComponent(token)}` : `${base}${path}`;
+      const activeToken = getTokenRef.current
+        ? await getTokenRef.current()
+        : token;
+      if (cancelled || !activeToken) return;
 
-      const ws = new WebSocket(url);
+      const base = getWsBaseUrl();
+      const ws = new WebSocket(`${base}${path}`);
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (!cancelled) setConnected(true);
+        if (cancelled) return;
+        // Send scoped short-lived WS token in the first frame instead of URL query strings.
+        ws.send(JSON.stringify({ type: "auth", token: activeToken }));
+        setConnected(true);
       };
 
       ws.onmessage = (event) => {
@@ -86,4 +99,3 @@ export function useWebSocket({ path, token, onMessage }: UseWsOptions) {
 
   return { connected, sendJson };
 }
-

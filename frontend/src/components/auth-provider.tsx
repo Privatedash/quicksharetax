@@ -24,6 +24,7 @@ interface AuthContextValue {
   devLoginEnabled: boolean;
   googleOAuthConfigured: boolean;
   refreshUser: () => Promise<UserMe | null>;
+  getFreshWsToken: () => Promise<string | null>;
   loginWithGoogle: () => Promise<void>;
   loginWithDev: (payload: {
     email: string;
@@ -45,12 +46,14 @@ function AuthStateBridge({
   children: React.ReactNode;
   googleOAuthConfigured: boolean;
 }) {
-  const { data: nextSession, status: nextStatus } = useSession();
+  const { status: nextStatus } = useSession();
   const [user, setUser] = useState<UserMe | null>(null);
   const [wsToken, setWsToken] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [devLoginEnabled, setDevLoginEnabled] = useState(true);
-  const exchangedTokenRef = useRef<string | null>(null);
+  const [bootstrapped, setBootstrapped] = useState(false);
+  const [exchanging, setExchanging] = useState(false);
+  const [devLoginEnabled, setDevLoginEnabled] = useState(false);
+  const exchangedSessionRef = useRef(false);
+  const loading = !bootstrapped || exchanging;
 
   const refreshUser = useCallback(async (): Promise<UserMe | null> => {
     try {
@@ -72,6 +75,16 @@ function AuthStateBridge({
     }
   }, []);
 
+  const getFreshWsToken = useCallback(async (): Promise<string | null> => {
+    try {
+      const ws = await api.getWsToken();
+      setWsToken(ws.ws_token);
+      return ws.ws_token;
+    } catch {
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -79,40 +92,52 @@ function AuthStateBridge({
         const health = await api.health();
         if (mounted) setDevLoginEnabled(health.dev_login);
       } catch {
-        // default true if backend still booting
+        if (mounted) setDevLoginEnabled(false);
       }
       await refreshUser();
-      if (mounted) setLoading(false);
+      if (mounted) setBootstrapped(true);
     })();
     return () => {
       mounted = false;
     };
   }, [refreshUser]);
 
-  // Exchange NextAuth Google ID token with FastAPI for HttpOnly session cookie
+  // Exchange NextAuth Google ID token server-side for HttpOnly session cookie
   useEffect(() => {
-    const idToken = nextSession?.googleIdToken;
     if (
+      !bootstrapped ||
       nextStatus !== "authenticated" ||
-      !idToken ||
       user !== null ||
-      exchangedTokenRef.current === idToken
+      exchangedSessionRef.current
     ) {
       return;
     }
-    exchangedTokenRef.current = idToken;
+    exchangedSessionRef.current = true;
+    setExchanging(true);
     (async () => {
       try {
-        const res = await api.googleExchange(idToken);
+        const res = await api.googleExchangeServer();
         setUser(res.user);
         setWsToken(res.ws_token);
       } catch (err) {
-        console.error("Failed to exchange Google token with FastAPI:", err);
+        if (
+          err instanceof ApiError &&
+          err.status === 401 &&
+          /expired|no google id token/i.test(err.message)
+        ) {
+          await nextAuthSignOut({ redirect: false });
+          exchangedSessionRef.current = false;
+          return;
+        }
+        console.error("Failed to exchange Google session with FastAPI:", err);
+      } finally {
+        setExchanging(false);
       }
     })();
-  }, [nextSession, nextStatus, user]);
+  }, [bootstrapped, nextStatus, user]);
 
   const loginWithGoogle = useCallback(async () => {
+    exchangedSessionRef.current = false;
     await nextAuthSignIn("google");
   }, []);
 
@@ -135,6 +160,7 @@ function AuthStateBridge({
 
   const logout = useCallback(async () => {
     await api.logout();
+    exchangedSessionRef.current = false;
     setUser(null);
     setWsToken(null);
     if (nextStatus === "authenticated") {
@@ -151,6 +177,7 @@ function AuthStateBridge({
         devLoginEnabled,
         googleOAuthConfigured,
         refreshUser,
+        getFreshWsToken,
         loginWithGoogle,
         loginWithDev,
         logout,
@@ -184,4 +211,3 @@ export function useAuth() {
   }
   return ctx;
 }
-

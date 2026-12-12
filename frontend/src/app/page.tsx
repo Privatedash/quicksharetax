@@ -23,19 +23,15 @@ import {
   formatShortHubName,
   formatTimeIST,
   getInitials,
+  getLiveISTHour,
+  parseUtcDate,
 } from "@/lib/utils";
 
 function getLiveContextLabel(timeWindow: TimeWindow): string {
   if (timeWindow === "morning_rush") return "Morning Rush";
   if (timeWindow === "evening_rush") return "Evening Rush";
   if (timeWindow === "next_2h") return "Next 2 Hours";
-  const istHour = Number(
-    new Date().toLocaleString("en-US", {
-      timeZone: "Asia/Kolkata",
-      hour: "numeric",
-      hour12: false,
-    })
-  );
+  const istHour = getLiveISTHour();
   if (istHour >= 7 && istHour < 11) return "Morning Rush";
   if (istHour >= 16 && istHour < 20) return "Evening Rush";
   return "Live Corridor";
@@ -94,7 +90,6 @@ export default function RideDiscoveryPage() {
   const [destId, setDestId] = useState<string>("");
   const [timeWindow, setTimeWindow] = useState<TimeWindow>("all");
   const [leavingSoonFilter, setLeavingSoonFilter] = useState(false);
-  const [mineOnly, setMineOnly] = useState(false);
   const [vehicleFilter, setVehicleFilter] = useState<"ALL" | VehicleType>("ALL");
   const [womenOnlyFilter, setWomenOnlyFilter] = useState(false);
 
@@ -115,7 +110,6 @@ export default function RideDiscoveryPage() {
         origin_hub_id: originId ? Number(originId) : undefined,
         destination_hub_id: destId ? Number(destId) : undefined,
         time_window: timeWindow,
-        mine: mineOnly && Boolean(user),
       });
       setRides(data);
     } catch (err) {
@@ -123,7 +117,7 @@ export default function RideDiscoveryPage() {
     } finally {
       setLoading(false);
     }
-  }, [originId, destId, timeWindow, mineOnly, user]);
+  }, [originId, destId, timeWindow]);
 
   const fetchMyRides = useCallback(async () => {
     if (!user) {
@@ -173,7 +167,6 @@ export default function RideDiscoveryPage() {
     setLeavingSoonFilter(false);
     setVehicleFilter("ALL");
     setWomenOnlyFilter(false);
-    setMineOnly(false);
     setActionError(null);
   };
 
@@ -182,15 +175,13 @@ export default function RideDiscoveryPage() {
     setLeavingSoonFilter(false);
     setVehicleFilter("ALL");
     setWomenOnlyFilter(false);
-    setMineOnly(false);
   };
 
   const hasQuickChipActive = Boolean(
     timeWindow !== "all" ||
       leavingSoonFilter ||
       vehicleFilter !== "ALL" ||
-      womenOnlyFilter ||
-      mineOnly
+      womenOnlyFilter
   );
 
   const hasActiveFilters = Boolean(originId || destId || hasQuickChipActive);
@@ -206,7 +197,7 @@ export default function RideDiscoveryPage() {
       }
       if (leavingSoonFilter) {
         const diffMin =
-          (new Date(ride.departure_time).getTime() - nowMs) / 60000;
+          (parseUtcDate(ride.departure_time).getTime() - nowMs) / 60000;
         if (!Number.isFinite(diffMin) || diffMin < -15 || diffMin > 30) {
           return false;
         }
@@ -227,7 +218,7 @@ export default function RideDiscoveryPage() {
       ) {
         return false;
       }
-      const depMs = new Date(r.departure_time).getTime();
+      const depMs = parseUtcDate(r.departure_time).getTime();
       return !Number.isFinite(depMs) || depMs >= nowMs - 30 * 60000;
     });
     return candidates[0] ?? null;
@@ -662,21 +653,6 @@ export default function RideDiscoveryPage() {
           >
             Evening
           </button>
-
-          {user && (
-            <button
-              type="button"
-              onClick={() => setMineOnly((v) => !v)}
-              className={cn(
-                "shrink-0 cursor-pointer rounded-full px-3 py-1 text-[12px] transition-all",
-                mineOnly
-                  ? "bg-[#005c55] font-semibold text-white"
-                  : "bg-[#f2f4f4] font-medium text-[#3e4947] hover:bg-[#eceeee]"
-              )}
-            >
-              My Rides
-            </button>
-          )}
 
           {hasActiveFilters && (
             <button

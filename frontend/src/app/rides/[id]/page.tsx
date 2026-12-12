@@ -14,6 +14,8 @@ import {
   LockOpen,
   MapPin,
   MessageCircle,
+  Phone,
+  PhoneOff,
   Send,
   ShieldCheck,
   UserCheck,
@@ -34,6 +36,8 @@ import {
   formatShortHubName,
   formatTimeIST,
   getInitials,
+  isValidPhoneNumber,
+  parseUtcDate,
   whatsappLink,
 } from "@/lib/utils";
 
@@ -60,7 +64,7 @@ const AVATAR_TONES = [
 export default function RideDetailPage() {
   const params = useParams<{ id: string }>();
   const rideId = Number(params.id);
-  const { user, wsToken, refreshUser } = useAuth();
+  const { user, wsToken, refreshUser, getFreshWsToken } = useAuth();
 
   const [ride, setRide] = useState<RideDetail | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -78,6 +82,8 @@ export default function RideDetailPage() {
 
   const [chatInput, setChatInput] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
+  const [showSharePhoneInput, setShowSharePhoneInput] = useState(false);
+  const [sharePhoneDraft, setSharePhoneDraft] = useState("");
   const [completionBanner, setCompletionBanner] = useState<{
     finalFare: number;
     count: number;
@@ -139,11 +145,27 @@ export default function RideDetailPage() {
     [loadRide]
   );
 
+  const isActiveRide = Boolean(
+    ride && ["OPEN", "READY_TO_BOOK", "BOOKED"].includes(ride.status)
+  );
+
   const { connected: wsConnected, sendJson } = useWebSocket({
-    path: Number.isFinite(rideId) ? `/ws/rides/${rideId}` : null,
+    path:
+      Number.isFinite(rideId) && user && ride?.chat_unlocked && isActiveRide
+        ? `/ws/rides/${rideId}`
+        : null,
     token: wsToken,
+    getToken: getFreshWsToken,
     onMessage: handleWsMessage,
   });
+
+  useEffect(() => {
+    if (!user || ride?.my_status !== "REQUESTED" || !isActiveRide) return;
+    const timer = setInterval(() => {
+      loadRide();
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [user, ride?.my_status, isActiveRide, loadRide]);
 
   const runAction = async (fn: () => Promise<unknown>) => {
     setActionBusy(true);
@@ -228,6 +250,31 @@ export default function RideDetailPage() {
     await sendMessageContent(chatInput);
   };
 
+  const handleShareNumberToggle = async (share: boolean) => {
+    if (share && !user?.phone_whatsapp && !showSharePhoneInput) {
+      setSharePhoneDraft("");
+      setShowSharePhoneInput(true);
+      return;
+    }
+    if (share && showSharePhoneInput) {
+      const cleaned = sharePhoneDraft.trim();
+      if (!isValidPhoneNumber(cleaned)) {
+        setError("Enter a valid phone number (10 to 15 digits, optional leading +).");
+        return;
+      }
+      await runAction(async () => {
+        await api.sharePhoneNumber(rideId, {
+          share: true,
+          phone_whatsapp: cleaned,
+        });
+        await refreshUser();
+      });
+      setShowSharePhoneInput(false);
+      return;
+    }
+    await runAction(() => api.sharePhoneNumber(rideId, { share }));
+  };
+
   if (loading) {
     return (
       <div className="bg-white animate-pulse" aria-busy="true">
@@ -310,15 +357,17 @@ export default function RideDetailPage() {
     ride.status !== "COMPLETED" && ride.status !== "CANCELLED"
       ? formatCountdown(ride.departure_time)
       : null;
-  const isPastDeparture = new Date(ride.departure_time).getTime() <= Date.now();
+  const isPastDeparture =
+    parseUtcDate(ride.departure_time).getTime() <= Date.now();
   const savingsAmount = Math.max(
     0,
     ride.estimated_total_fare - ride.per_person_fare
   );
   const finalSplitFare = completionBanner?.finalFare ?? ride.per_person_fare;
   const finalSplitCount = completionBanner?.count ?? ride.checked_in_count;
+  const myParticipant = ride.participants.find((p) => p.user_id === user?.id);
   const showFloatingComposer = Boolean(
-    user && ride.chat_unlocked && activeTab === "group"
+    user && ride.chat_unlocked && isActiveRide && activeTab === "group"
   );
 
   return (
@@ -619,8 +668,7 @@ export default function RideDetailPage() {
                             )}
                           </div>
                           <p className="text-[11px] text-[#3e4947]">
-                            {p.user.completed_rides} rides · {p.user.no_show_count}{" "}
-                            no-shows
+                            {p.user.completed_rides} rides
                           </p>
                         </div>
                       </div>
@@ -707,12 +755,14 @@ export default function RideDetailPage() {
                       </span>
                     </div>
 
-                    {ride.chat_unlocked &&
+                    {isActiveRide &&
+                      ride.chat_unlocked &&
                       !isSelf &&
-                      p.user.phone_whatsapp && (
+                      p.phone_shared &&
+                      p.shared_phone && (
                         <a
                           href={whatsappLink(
-                            p.user.phone_whatsapp,
+                            p.shared_phone,
                             `Hi ${p.user.name}, joining Kozhikode QuickShare (${formatShortHubName(ride.origin_hub.name)} → ${formatShortHubName(ride.destination_hub.name)}).`
                           )}
                           target="_blank"
@@ -765,6 +815,74 @@ export default function RideDetailPage() {
                 );
               })}
             </div>
+
+            {/* Explicit Per-Ride Share Number Opt-In Control */}
+            {ride.chat_unlocked && isActiveRide && myParticipant && (
+              <div className="space-y-2 rounded-2xl bg-[#f2f4f4] px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-semibold text-[#191c1d]">
+                      {myParticipant.phone_shared
+                        ? "Your number is visible to approved riders"
+                        : "Phone number hidden for privacy"}
+                    </p>
+                    <p className="text-[11px] text-[#3e4947]">
+                      {myParticipant.phone_shared
+                        ? "Auto-hides when this ride ends"
+                        : "Only shown if you tap Share Number"}
+                    </p>
+                  </div>
+                  {myParticipant.phone_shared ? (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleShareNumberToggle(false)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-[#ba1a1a] shadow-xs hover:bg-[#ffdad6]/50 disabled:opacity-50"
+                    >
+                      <PhoneOff className="h-3 w-3" />
+                      <span>Hide Number</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleShareNumberToggle(true)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[#0f766e] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#005c55] disabled:opacity-50"
+                    >
+                      <Phone className="h-3 w-3" />
+                      <span>Share Number</span>
+                    </button>
+                  )}
+                </div>
+
+                {showSharePhoneInput && !myParticipant.phone_shared && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <Input
+                      type="tel"
+                      placeholder="+91 98765 43210"
+                      value={sharePhoneDraft}
+                      onChange={(e) => setSharePhoneDraft(e.target.value)}
+                      className="h-9 flex-1 rounded-xl border-0 bg-white text-[13px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleShareNumberToggle(true)}
+                      className="cursor-pointer rounded-full bg-[#0f766e] px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+                    >
+                      Save &amp; Share
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSharePhoneInput(false)}
+                      className="cursor-pointer rounded-full bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#3e4947]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Owner Vehicle & Trip Controls (Inline, Borderless) */}
             {isOwner &&
@@ -896,8 +1014,9 @@ export default function RideDetailPage() {
 
               {!ride.chat_unlocked ? (
                 <div className="rounded-2xl bg-[#f2f4f4] px-4 py-6 text-center text-[12px] text-[#3e4947]">
-                  Private ride chat and WhatsApp numbers unlock automatically once
-                  your seat request is approved.
+                  Private ride chat unlocks automatically once your seat request
+                  is approved. Phone numbers stay hidden unless you click Share
+                  Number.
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -943,19 +1062,25 @@ export default function RideDetailPage() {
                   <div ref={chatEndRef} />
 
                   {/* 1-Tap Quick Reply Chips */}
-                  <div className="no-scrollbar flex gap-1.5 overflow-x-auto pt-1">
-                    {QUICK_RIDE_REPLIES.map((reply) => (
-                      <button
-                        key={reply}
-                        type="button"
-                        disabled={sendingChat}
-                        onClick={() => sendMessageContent(reply)}
-                        className="shrink-0 cursor-pointer rounded-full bg-[#f2f4f4] px-3 py-1 text-[11px] font-semibold text-[#3e4947] transition-all hover:bg-[#eceeee]"
-                      >
-                        {reply}
-                      </button>
-                    ))}
-                  </div>
+                  {isActiveRide ? (
+                    <div className="no-scrollbar flex gap-1.5 overflow-x-auto pt-1">
+                      {QUICK_RIDE_REPLIES.map((reply) => (
+                        <button
+                          key={reply}
+                          type="button"
+                          disabled={sendingChat}
+                          onClick={() => sendMessageContent(reply)}
+                          className="shrink-0 cursor-pointer rounded-full bg-[#f2f4f4] px-3 py-1 text-[11px] font-semibold text-[#3e4947] transition-all hover:bg-[#eceeee]"
+                        >
+                          {reply}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl bg-[#f2f4f4] px-3 py-2 text-center text-[11px] font-medium text-[#3e4947]">
+                      Private ride chat is closed because this trip has ended.
+                    </p>
+                  )}
                 </div>
               )}
             </div>

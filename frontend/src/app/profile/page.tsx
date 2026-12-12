@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { BadgeCheck, CheckCircle2, LogOut } from "lucide-react";
+import Link from "next/link";
+import { BadgeCheck, CheckCircle2, LogOut, ShieldAlert, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Gender, Hub } from "@/lib/types";
 import { useAuth } from "@/components/auth-provider";
 import { SignInCard } from "@/components/dev-login-card";
-import { cn, formatShortHubName, getInitials } from "@/lib/utils";
+import { cn, formatShortHubName, getInitials, isValidPhoneNumber } from "@/lib/utils";
 
 export default function ProfilePage() {
   const { user, loading, refreshUser, logout } = useAuth();
@@ -16,10 +17,11 @@ export default function ProfilePage() {
   const [gender, setGender] = useState<Gender>("UNSPECIFIED");
   const [phoneWhatsapp, setPhoneWhatsapp] = useState("");
   const [workplaceHubId, setWorkplaceHubId] = useState<string>("");
-  const [workEmailVerified, setWorkEmailVerified] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,12 +36,16 @@ export default function ProfilePage() {
       setWorkplaceHubId(
         user.workplace_hub_id ? String(user.workplace_hub_id) : ""
       );
-      setWorkEmailVerified(user.work_email_verified);
     }
   }, [user]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedPhone = phoneWhatsapp.trim();
+    if (trimmedPhone && !isValidPhoneNumber(trimmedPhone)) {
+      setError("Enter a valid phone number (10 to 15 digits, optional leading +).");
+      return;
+    }
     setSaving(true);
     setSavedNotice(false);
     setError(null);
@@ -47,9 +53,8 @@ export default function ProfilePage() {
       await api.updateProfile({
         name: name.trim(),
         gender,
-        phone_whatsapp: phoneWhatsapp.trim(),
+        phone_whatsapp: trimmedPhone,
         workplace_hub_id: workplaceHubId ? Number(workplaceHubId) : null,
-        work_email_verified: workEmailVerified,
       });
       await refreshUser();
       setSavedNotice(true);
@@ -58,6 +63,20 @@ export default function ProfilePage() {
       setError(err instanceof Error ? err.message : "Failed to save profile");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.deleteMe();
+      await logout();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete account");
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
     }
   };
 
@@ -162,12 +181,17 @@ export default function ProfilePage() {
 
         {/* Inline Reliability Metrics */}
         <div className="flex items-center justify-between border-t border-white/15 pt-3">
-          <div>
+          <Link
+            href="/my-rides?tab=past"
+            className="group transition-opacity hover:opacity-90"
+          >
             <span className="font-display block tabular-nums text-[18px] font-bold text-white">
               {user.completed_rides}
             </span>
-            <span className="text-[12px] text-[#a3faef]">Completed Rides</span>
-          </div>
+            <span className="text-[12px] text-[#a3faef] underline-offset-2 group-hover:underline">
+              Completed Rides →
+            </span>
+          </Link>
           <div className="h-7 w-px bg-white/20" />
           <div>
             <span className="font-display block tabular-nums text-[18px] font-bold text-white">
@@ -241,7 +265,7 @@ export default function ProfilePage() {
                 WhatsApp Number
               </label>
               <span className="text-[11px] text-[#3e4947]">
-                Hidden until approval
+                Private unless you click Share Number
               </span>
             </div>
             <input
@@ -279,30 +303,24 @@ export default function ProfilePage() {
           <div className="flex items-center justify-between gap-3 py-4">
             <div className="min-w-0">
               <p className="text-[14px] font-semibold text-[#191c1d]">
-                Verified Workplace Badge
+                Workplace Verification
               </p>
               <p className="mt-0.5 text-[12px] text-[#3e4947]">
-                Shows Cyberpark / HiLITE office email verified
+                {user.work_email_verified
+                  ? "Verified workplace domain"
+                  : "Only verified server-side via organization email"}
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={workEmailVerified}
-              aria-label="Verified Workplace Badge"
-              onClick={() => setWorkEmailVerified((v) => !v)}
+            <span
               className={cn(
-                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors",
-                workEmailVerified ? "bg-[#0f766e]" : "bg-[#bdc9c6]"
+                "shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                user.work_email_verified
+                  ? "bg-[#a8ece4] text-[#266d67]"
+                  : "bg-[#f2f4f4] text-[#3e4947]"
               )}
             >
-              <span
-                className={cn(
-                  "inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform",
-                  workEmailVerified ? "translate-x-5" : "translate-x-0.5"
-                )}
-              />
-            </button>
+              {user.work_email_verified ? "Verified" : "Unverified"}
+            </span>
           </div>
 
           {(error || savedNotice) && (
@@ -321,7 +339,7 @@ export default function ProfilePage() {
             </div>
           )}
 
-          <div className="pt-4 pb-2">
+          <div className="pt-4 pb-2 space-y-3">
             <button
               type="submit"
               disabled={saving}
@@ -331,6 +349,44 @@ export default function ProfilePage() {
             </button>
           </div>
         </form>
+
+        <div className="mt-4 border-t border-[#bdc9c6]/40 py-4">
+          {!confirmDelete ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-[#ba1a1a] hover:underline"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete Account &amp; Data</span>
+            </button>
+          ) : (
+            <div className="space-y-2 rounded-2xl bg-[#ffdad6]/60 p-3">
+              <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#93000a]">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                <span>Permanently delete your account, rides, and messages?</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleDeleteAccount}
+                  className="cursor-pointer rounded-full bg-[#ba1a1a] px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50"
+                >
+                  {deleting ? "Deleting..." : "Confirm Delete"}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmDelete(false)}
+                  className="cursor-pointer rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-[#191c1d]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

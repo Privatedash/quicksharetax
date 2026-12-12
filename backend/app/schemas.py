@@ -1,9 +1,20 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Optional
+import re
+from datetime import datetime, timezone
+from typing import Annotated, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    """Normalize naive or offset-aware datetimes to timezone-aware UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+UTCDateTime = Annotated[datetime, AfterValidator(ensure_utc)]
 
 from app.models import (
     ChannelType,
@@ -15,6 +26,20 @@ from app.models import (
     RideStatus,
     VehicleType,
 )
+
+_PHONE_CLEAN_RE = re.compile(r"[\s\-().]+")
+_PHONE_VALID_RE = re.compile(r"^\+?[0-9]{10,15}$")
+
+
+def normalize_phone_number(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = _PHONE_CLEAN_RE.sub("", value.strip())
+    if not cleaned:
+        return None
+    if not _PHONE_VALID_RE.match(cleaned):
+        raise ValueError("Enter a valid phone number (10 to 15 digits, optional leading +).")
+    return cleaned
 
 
 class HubOut(BaseModel):
@@ -28,24 +53,27 @@ class HubOut(BaseModel):
 
 
 class UserPublic(BaseModel):
+    """Minimal public commuter identity: only display name & coarse platform stats."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     name: str
-    avatar_url: Optional[str] = None
-    gender: Gender
-    workplace_hub_id: Optional[int] = None
     work_email_verified: bool
     completed_rides: int
-    no_show_count: int
-    # Populated ONLY when requester shares an APPROVED/CHECKED_IN ride with this user (or is self)
-    phone_whatsapp: Optional[str] = None
 
 
 class UserMe(UserPublic):
+    """Private authenticated user profile (never exposed to other users)."""
+
     email: str
+    avatar_url: Optional[str] = None
+    gender: Gender
+    phone_whatsapp: Optional[str] = None
+    workplace_hub_id: Optional[int] = None
     workplace_hub: Optional[HubOut] = None
-    created_at: datetime
+    no_show_count: int
+    created_at: UTCDateTime
 
 
 class UserProfileUpdate(BaseModel):
@@ -53,7 +81,11 @@ class UserProfileUpdate(BaseModel):
     gender: Optional[Gender] = None
     phone_whatsapp: Optional[str] = Field(default=None, max_length=32)
     workplace_hub_id: Optional[int] = None
-    work_email_verified: Optional[bool] = None
+
+    @field_validator("phone_whatsapp")
+    @classmethod
+    def valid_phone(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_phone_number(v)
 
 
 class GoogleAuthRequest(BaseModel):
@@ -68,6 +100,11 @@ class DevLoginRequest(BaseModel):
     workplace_hub_id: Optional[int] = None
     work_email_verified: bool = False
 
+    @field_validator("phone_whatsapp")
+    @classmethod
+    def valid_phone(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_phone_number(v)
+
 
 class AuthResponse(BaseModel):
     user: UserMe
@@ -77,12 +114,11 @@ class AuthResponse(BaseModel):
 class RideCreate(BaseModel):
     origin_hub_id: int
     destination_hub_id: int
-    departure_time: datetime
+    departure_time: UTCDateTime
     train_or_bus_note: Optional[str] = Field(default=None, max_length=200)
     vehicle_type: VehicleType
-    estimated_total_fare: int = Field(gt=0, le=50000)
+    estimated_total_fare: int = Field(gt=0, le=10000)
     gender_preference: GenderPreference = GenderPreference.ANY
-    phone_whatsapp: Optional[str] = Field(default=None, max_length=32)
 
     @field_validator("destination_hub_id")
     @classmethod
@@ -105,6 +141,16 @@ class ParticipantRespond(BaseModel):
         return upper
 
 
+class ShareNumberRequest(BaseModel):
+    share: bool = True
+    phone_whatsapp: Optional[str] = Field(default=None, max_length=32)
+
+    @field_validator("phone_whatsapp")
+    @classmethod
+    def valid_phone(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_phone_number(v)
+
+
 class BookRideRequest(BaseModel):
     vehicle_number: Optional[str] = Field(default=None, max_length=64)
     pickup_spot_note: Optional[str] = Field(default=None, max_length=300)
@@ -121,8 +167,10 @@ class ParticipantOut(BaseModel):
     user_id: int
     role: ParticipantRole
     status: ParticipantStatus
-    updated_at: datetime
+    updated_at: UTCDateTime
     user: UserPublic
+    phone_shared: bool = False
+    shared_phone: Optional[str] = None
 
 
 class RideOut(BaseModel):
@@ -130,7 +178,7 @@ class RideOut(BaseModel):
     creator_id: int
     origin_hub_id: int
     destination_hub_id: int
-    departure_time: datetime
+    departure_time: UTCDateTime
     train_or_bus_note: Optional[str] = None
     vehicle_type: VehicleType
     total_seats: int
@@ -139,7 +187,7 @@ class RideOut(BaseModel):
     status: RideStatus
     vehicle_number: Optional[str] = None
     pickup_spot_note: Optional[str] = None
-    created_at: datetime
+    created_at: UTCDateTime
     origin_hub: HubOut
     destination_hub: HubOut
     creator: UserPublic
@@ -172,6 +220,5 @@ class MessageOut(BaseModel):
     ride_id: Optional[int] = None
     sender_id: int
     content: str
-    created_at: datetime
+    created_at: UTCDateTime
     sender: UserPublic
-

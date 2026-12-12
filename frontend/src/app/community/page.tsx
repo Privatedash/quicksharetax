@@ -29,7 +29,7 @@ const QUICK_CORRIDOR_PROMPTS = [
 ];
 
 export default function CorridorCommunityPage() {
-  const { user, wsToken } = useAuth();
+  const { user, wsToken, getFreshWsToken } = useAuth();
   const [hubs, setHubs] = useState<Hub[]>([]);
   const [originId, setOriginId] = useState<string>("");
   const [destId, setDestId] = useState<string>("");
@@ -56,7 +56,10 @@ export default function CorridorCommunityPage() {
     Boolean(originId) && Boolean(destId) && originId !== destId;
 
   const loadHistory = useCallback(async () => {
-    if (!validCorridor) return;
+    if (!validCorridor || !user) {
+      setMessages([]);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -72,7 +75,7 @@ export default function CorridorCommunityPage() {
     } finally {
       setLoading(false);
     }
-  }, [originId, destId, validCorridor]);
+  }, [originId, destId, validCorridor, user]);
 
   useEffect(() => {
     loadHistory();
@@ -94,8 +97,9 @@ export default function CorridorCommunityPage() {
   }, []);
 
   const { connected, sendJson } = useWebSocket({
-    path: validCorridor ? `/ws/corridor/${originId}/${destId}` : null,
+    path: validCorridor && user ? `/ws/corridor/${originId}/${destId}` : null,
     token: wsToken,
+    getToken: getFreshWsToken,
     onMessage: handleWsMessage,
   });
 
@@ -307,7 +311,14 @@ export default function CorridorCommunityPage() {
 
         {/* Open Public Rush-Hour Stream */}
         <div className="space-y-3.5">
-          {loading ? (
+          {!user ? (
+            <div className="py-4">
+              <p className="mb-3 text-center text-[13px] text-[#3e4947]">
+                Sign in to view and join live rush-hour corridor chat.
+              </p>
+              <SignInCard onSuccess={loadHistory} />
+            </div>
+          ) : loading ? (
             <div className="space-y-3 py-6 animate-pulse" aria-busy="true">
               <div className="h-12 w-3/4 rounded-2xl bg-[#f2f4f4]" />
               <div className="ml-auto h-10 w-2/3 rounded-2xl bg-[#eceeee]" />
@@ -368,12 +379,6 @@ export default function CorridorCommunityPage() {
           )}
           <div ref={chatEndRef} />
         </div>
-
-        {!user && (
-          <div className="mt-5 pb-4">
-            <SignInCard />
-          </div>
-        )}
       </div>
 
       {/* Floating Composer Docked Above Bottom Nav */}

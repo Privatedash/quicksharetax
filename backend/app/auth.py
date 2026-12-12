@@ -15,24 +15,42 @@ from app.database import get_db
 from app.models import User
 
 
-def create_session_token(user_id: int, expires_minutes: Optional[int] = None) -> str:
+def create_session_token(
+    user_id: int,
+    expires_minutes: Optional[int] = None,
+    purpose: str = "session",
+) -> str:
     now = datetime.now(timezone.utc)
     exp = now + timedelta(minutes=expires_minutes or settings.JWT_EXPIRE_MINUTES)
     payload = {
         "sub": str(user_id),
+        "purpose": purpose,
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_session_token(token: str) -> Optional[int]:
+def create_ws_token(user_id: int) -> str:
+    return create_session_token(
+        user_id=user_id,
+        expires_minutes=settings.WS_TOKEN_EXPIRE_MINUTES,
+        purpose="ws",
+    )
+
+
+def decode_session_token(
+    token: str,
+    expected_purpose: str = "session",
+) -> Optional[int]:
     try:
         payload = jwt.decode(
             token,
             settings.JWT_SECRET,
             algorithms=[settings.JWT_ALGORITHM],
         )
+        if payload.get("purpose") != expected_purpose:
+            return None
         sub = payload.get("sub")
         if sub is None:
             return None
@@ -102,7 +120,7 @@ async def get_optional_user(
     token = _extract_token(qst_session, authorization)
     if not token:
         return None
-    user_id = decode_session_token(token)
+    user_id = decode_session_token(token, expected_purpose="session")
     if user_id is None:
         return None
     result = await db.execute(select(User).where(User.id == user_id))
@@ -118,4 +136,3 @@ async def get_current_user(
             detail="Authentication required",
         )
     return user
-

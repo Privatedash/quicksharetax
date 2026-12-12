@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 
 from fastapi import (
@@ -25,10 +26,12 @@ from app.models import (
     ParticipantRole,
     Ride,
     RideParticipant,
+    RideStatus,
     User,
 )
+from app.rate_limit import chat_limiter
 from app.schemas import MessageCreate, MessageOut
-from app.serializers import ACTIVE_SEAT_STATUSES, message_to_out
+from app.serializers import ACTIVE_RIDE_STATUSES, ACTIVE_SEAT_STATUSES, message_to_out
 from app.ws import ws_manager
 
 router = APIRouter(tags=["chat"])
@@ -51,33 +54,90 @@ async def _verify_corridor_hubs(
 
 
 async def _verify_ride_chat_access(
-    db: AsyncSession, ride_id: int, user_id: int
+    db: AsyncSession,
+    ride_id: int,
+    user_id: int,
+    allow_inactive_ride: bool = False,
 ) -> bool:
     res = await db.execute(
-        select(RideParticipant).where(
-            RideParticipant.ride_id == ride_id,
+        select(Ride.status, RideParticipant.role, RideParticipant.status)
+        .join(RideParticipant, RideParticipant.ride_id == Ride.id)
+        .where(
+            Ride.id == ride_id,
             RideParticipant.user_id == user_id,
         )
     )
-    participant = res.scalar_one_or_none()
-    if participant is None:
+    row = res.first()
+    if row is None:
+        return False
+    ride_status, participant_role, participant_status = row
+    if not allow_inactive_ride and ride_status not in ACTIVE_RIDE_STATUSES:
         return False
     return (
-        participant.role == ParticipantRole.OWNER
-        or participant.status in ACTIVE_SEAT_STATUSES
+        participant_role == ParticipantRole.OWNER
+        or participant_status in ACTIVE_SEAT_STATUSES
     )
 
 
-async def _authenticate_ws(websocket: WebSocket, token: Optional[str]) -> Optional[User]:
-    raw_token = token or websocket.cookies.get(settings.COOKIE_NAME)
-    if not raw_token:
-        return None
-    user_id = decode_session_token(raw_token)
+def _is_allowed_ws_origin(websocket: WebSocket) -> bool:
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return True
+    return origin.rstrip("/") in settings.allowed_origins()
+
+
+async def _load_user_from_token(raw_token: str, expected_purpose: str) -> Optional[User]:
+    user_id = decode_session_token(raw_token, expected_purpose=expected_purpose)
     if user_id is None:
         return None
     async with AsyncSessionLocal() as db:
         res = await db.execute(select(User).where(User.id == user_id))
         return res.scalar_one_or_none()
+
+
+async def _authenticate_ws_connection(
+    websocket: WebSocket,
+    query_token: Optional[str],
+) -> tuple[Optional[User], bool]:
+    """
+    Authenticate WebSocket via query token (`purpose='ws'`), HttpOnly cookie (`purpose='session'`),
+    or first-frame `{type: 'auth', token: ...}` (`purpose='ws'`).
+    Returns `(user, already_accepted)`.
+    """
+    if not _is_allowed_ws_origin(websocket):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None, False
+
+    if query_token:
+        user = await _load_user_from_token(query_token, expected_purpose="ws")
+        if user is None:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return None, False
+        return user, False
+
+    cookie_token = websocket.cookies.get(settings.COOKIE_NAME)
+    if cookie_token:
+        user = await _load_user_from_token(cookie_token, expected_purpose="session")
+        if user is not None:
+            return user, False
+
+    # Fall back to first-frame auth so browsers don't have to place tokens in URLs.
+    await websocket.accept()
+    try:
+        frame = await asyncio.wait_for(websocket.receive_json(), timeout=5.0)
+    except Exception:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None, True
+
+    if not isinstance(frame, dict) or frame.get("type") != "auth" or not frame.get("token"):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None, True
+
+    user = await _load_user_from_token(str(frame["token"]), expected_purpose="ws")
+    if user is None:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None, True
+    return user, True
 
 
 @router.get(
@@ -88,6 +148,7 @@ async def get_corridor_messages(
     origin_hub_id: int,
     destination_hub_id: int,
     db: AsyncSession = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
 ):
     await _verify_corridor_hubs(db, origin_hub_id, destination_hub_id)
     key = _corridor_key(origin_hub_id, destination_hub_id)
@@ -115,6 +176,7 @@ async def post_corridor_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await chat_limiter.check(f"corridor:{current_user.id}")
     await _verify_corridor_hubs(db, origin_hub_id, destination_hub_id)
     key = _corridor_key(origin_hub_id, destination_hub_id)
     msg = Message(
@@ -148,7 +210,9 @@ async def get_ride_messages(
     if ride_res.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Ride not found")
 
-    if not await _verify_ride_chat_access(db, ride_id, current_user.id):
+    if not await _verify_ride_chat_access(
+        db, ride_id, current_user.id, allow_inactive_ride=True
+    ):
         raise HTTPException(
             status_code=403,
             detail="Private ride chat unlocks once you are approved on this ride.",
@@ -176,7 +240,20 @@ async def post_ride_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not await _verify_ride_chat_access(db, ride_id, current_user.id):
+    await chat_limiter.check(f"ride-chat:{current_user.id}")
+    ride_res = await db.execute(select(Ride.status).where(Ride.id == ride_id))
+    ride_status = ride_res.scalar_one_or_none()
+    if ride_status is None:
+        raise HTTPException(status_code=404, detail="Ride not found")
+    if ride_status not in ACTIVE_RIDE_STATUSES:
+        raise HTTPException(
+            status_code=403,
+            detail="Private ride chat is closed because this ride has ended.",
+        )
+
+    if not await _verify_ride_chat_access(
+        db, ride_id, current_user.id, allow_inactive_ride=False
+    ):
         raise HTTPException(
             status_code=403,
             detail="Private ride chat unlocks once you are approved on this ride.",
@@ -210,19 +287,37 @@ async def ws_corridor(
     destination_hub_id: int,
     token: Optional[str] = Query(default=None),
 ):
+    user, accepted = await _authenticate_ws_connection(websocket, token)
+    if user is None:
+        return
+
+    async with AsyncSessionLocal() as db:
+        try:
+            await _verify_corridor_hubs(db, origin_hub_id, destination_hub_id)
+        except HTTPException:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+
+    if not accepted:
+        await websocket.accept()
+
     key = _corridor_key(origin_hub_id, destination_hub_id)
     room = f"corridor:{key}"
-    user = await _authenticate_ws(websocket, token)
-    await ws_manager.connect(room, websocket)
+    await ws_manager.join(room, websocket, user.id)
     try:
         while True:
             data = await websocket.receive_json()
+            if not isinstance(data, dict):
+                continue
             content = str(data.get("content", "")).strip()
             if not content:
                 continue
-            if user is None:
+
+            try:
+                await chat_limiter.check(f"ws-corridor:{user.id}")
+            except HTTPException:
                 await websocket.send_json(
-                    {"type": "error", "detail": "Sign in to send messages."}
+                    {"type": "error", "detail": "Slow down — too many messages."}
                 )
                 continue
 
@@ -257,31 +352,54 @@ async def ws_ride(
     ride_id: int,
     token: Optional[str] = Query(default=None),
 ):
+    user, accepted = await _authenticate_ws_connection(websocket, token)
+    if user is None:
+        return
+
+    async with AsyncSessionLocal() as db:
+        allowed = await _verify_ride_chat_access(
+            db, ride_id, user.id, allow_inactive_ride=False
+        )
+    if not allowed:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    if not accepted:
+        await websocket.accept()
+
     room = f"ride:{ride_id}"
-    user = await _authenticate_ws(websocket, token)
-    await ws_manager.connect(room, websocket)
+    await ws_manager.join(room, websocket, user.id)
     try:
         while True:
             data = await websocket.receive_json()
+            if not isinstance(data, dict):
+                continue
             content = str(data.get("content", "")).strip()
             if not content:
                 continue
-            if user is None:
+
+            try:
+                await chat_limiter.check(f"ws-ride:{user.id}")
+            except HTTPException:
                 await websocket.send_json(
-                    {"type": "error", "detail": "Authentication required."}
+                    {"type": "error", "detail": "Slow down — too many messages."}
                 )
                 continue
 
             async with AsyncSessionLocal() as db:
-                allowed = await _verify_ride_chat_access(db, ride_id, user.id)
+                allowed = await _verify_ride_chat_access(
+                    db, ride_id, user.id, allow_inactive_ride=False
+                )
                 if not allowed:
                     await websocket.send_json(
                         {
                             "type": "error",
-                            "detail": "Chat unlocks once approved on this ride.",
+                            "detail": "Private ride chat is unavailable for this ride.",
                         }
                     )
-                    continue
+                    await ws_manager.disconnect(room, websocket)
+                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                    return
 
                 msg = Message(
                     channel_type=ChannelType.RIDE,
@@ -305,4 +423,3 @@ async def ws_ride(
             )
     except WebSocketDisconnect:
         await ws_manager.disconnect(room, websocket)
-
