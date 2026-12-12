@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+set -eu
+
+exec python3 .agents/hooks/check_docs_on_update.py --pre-commit

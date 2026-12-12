@@ -1,0 +1,11 @@
+{
+  "doc-sync-on-update": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/check_docs_on_update.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
