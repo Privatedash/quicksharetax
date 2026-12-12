@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Chrome, Sparkles, UserCheck } from "lucide-react";
+import { Chrome, Sparkles } from "lucide-react";
+import { BrandMark } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -86,8 +87,11 @@ export function SignInCard({ onSuccess }: { onSuccess?: () => void }) {
     <Card className="border-teal-200/80">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <UserCheck className="h-5 w-5 text-teal-700" />
-          Sign in to Coordinate Rides
+          <BrandMark size={24} />
+          <span>Sign in to QuickShare</span>
+          <span className="rounded-full bg-[#a8ece4] px-2 py-0.5 text-[10px] font-bold text-[#00504a]">
+            QST
+          </span>
         </CardTitle>
         <p className="text-xs text-slate-500">
           Verified commuters keep Kozhikode pickups safe and reliable.

@@ -1,9 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#0f766e"/>
-  <path d="M26 74c0-14 10-28 24-28h28c14 0 24 14 24 28v12c0 4.4-3.6 8-8 8h-6a10 10 0 0 1-20 0H50a10 10 0 0 1-20 0h-4c-4.4 0-8-3.6-8-8V74z" fill="#fbbf24"/>
-  <rect x="40" y="54" width="48" height="16" rx="6" fill="#0f172a"/>
-  <circle cx="40" cy="94" r="7" fill="#0f172a"/>
-  <circle cx="88" cy="94" r="7" fill="#0f172a"/>
-  <path d="M52 34h24" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="qst-bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#005c55"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#qst-bg)"/>
+  <rect x="2" y="2" width="124" height="124" rx="26" stroke="#a3faef" stroke-opacity="0.22" stroke-width="2"/>
+  <path d="M64 26C43.013 26 26 43.013 26 64C26 84.987 43.013 102 64 102C73.1 102 81.45 98.8 88 93.46" stroke="#ffffff" stroke-linecap="round" stroke-width="10"/>
+  <path d="M64 26C84.987 26 102 43.013 102 64C102 72.1 99.46 79.6 95.14 85.76" stroke="#a3faef" stroke-linecap="round" stroke-width="10"/>
+  <path d="M72 74L98 100" stroke="#ffb95f" stroke-linecap="round" stroke-width="10"/>
+  <path d="M50 64H78" stroke="#a3faef" stroke-linecap="round" stroke-width="7"/>
+  <circle cx="50" cy="64" r="5" fill="#ffffff"/>
+  <circle cx="78" cy="64" r="5" fill="#ffb95f"/>
 </svg>
-

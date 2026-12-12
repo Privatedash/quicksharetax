@@ -12,6 +12,7 @@ import {
 import { api } from "@/lib/api";
 import type { Hub, Message } from "@/lib/types";
 import { useAuth } from "@/components/auth-provider";
+import { BrandLockup } from "@/components/brand-logo";
 import { useWebSocket } from "@/hooks/use-ws";
 import { SignInCard } from "@/components/dev-login-card";
 import {
@@ -155,25 +156,16 @@ export default function CorridorCommunityPage() {
     <div className="bg-white">
       {/* 1. Spatial Corridor Pulse Header */}
       <section className="relative w-full overflow-hidden bg-gradient-to-br from-[#00201d] via-[#005c55] to-[#0f766e] px-4 pt-3.5 pb-9 text-white">
-        <div className="relative z-10 mb-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              {connected && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#ffb95f] opacity-75" />
-              )}
-              <span
-                className={cn(
-                  "relative inline-flex h-2 w-2 rounded-full",
-                  connected ? "bg-[#ffb95f]" : "bg-white/50"
-                )}
-              />
-            </span>
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#a3faef]">
-              Corridors · {connected ? "Live Pulse" : "Connecting"}
-            </span>
-          </div>
+        <div className="relative z-10 mb-3.5 flex items-center justify-between gap-2">
+          <Link href="/" className="min-w-0">
+            <BrandLockup
+              tone="dark"
+              size="sm"
+              subtitle={`Corridors · ${connected ? "Live Pulse" : "Connecting"}`}
+            />
+          </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Link
               href={postRideHref}
               aria-label="Post a shared ride"

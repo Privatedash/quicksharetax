@@ -6,6 +6,7 @@ import { BadgeCheck, CheckCircle2, LogOut, ShieldAlert, Trash2 } from "lucide-re
 import { api } from "@/lib/api";
 import type { Gender, Hub } from "@/lib/types";
 import { useAuth } from "@/components/auth-provider";
+import { BrandLockup } from "@/components/brand-logo";
 import { SignInCard } from "@/components/dev-login-card";
 import { cn, formatShortHubName, getInitials, isValidPhoneNumber } from "@/lib/utils";
 
@@ -106,11 +107,14 @@ export default function ProfilePage() {
     return (
       <div className="bg-white">
         <section className="relative w-full overflow-hidden bg-gradient-to-br from-[#00201d] via-[#005c55] to-[#0f766e] px-4 pt-4 pb-9 text-white">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-[#a3faef]">
-            Commuter Profile &amp; Safety
-          </span>
-          <h1 className="font-display mt-1 text-[20px] font-bold text-white">
-            Sign in to Kozhikode QuickShare
+          <BrandLockup
+            tone="dark"
+            size="md"
+            subtitle="Kozhikode Shared Auto & Cab"
+            className="mb-3"
+          />
+          <h1 className="font-display text-[20px] font-bold text-white">
+            Sign in to QuickShare (QST)
           </h1>
           <p className="mt-0.5 text-[12px] text-[#a3faef]">
             Verify your commuter badge to post and join shared rides.
@@ -135,8 +139,27 @@ export default function ProfilePage() {
   return (
     <div className="bg-white">
       {/* 1. Spatial Commuter Identity Canvas */}
-      <section className="relative w-full overflow-hidden bg-gradient-to-br from-[#00201d] via-[#005c55] to-[#0f766e] px-4 pt-4 pb-9 text-white">
-        <div className="mb-5 flex items-center justify-between gap-3">
+      <section className="relative w-full overflow-hidden bg-gradient-to-br from-[#00201d] via-[#005c55] to-[#0f766e] px-4 pt-3.5 pb-9 text-white">
+        <div className="mb-3.5 flex items-center justify-between gap-2">
+          <Link href="/" className="min-w-0">
+            <BrandLockup
+              tone="dark"
+              size="sm"
+              subtitle="Commuter Profile & Safety"
+            />
+          </Link>
+          <button
+            type="button"
+            onClick={logout}
+            aria-label="Sign out"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-white/20 bg-[#00201d]/60 px-3 py-1.5 text-[12px] font-semibold text-white transition-all active:scale-95"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+
+        <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             {user.avatar_url ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -167,16 +190,6 @@ export default function ProfilePage() {
               </p>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={logout}
-            aria-label="Sign out"
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-white/20 bg-[#00201d]/60 px-3 py-1.5 text-[12px] font-semibold text-white transition-all active:scale-95"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Sign Out</span>
-          </button>
         </div>
 
         {/* Inline Reliability Metrics */}

@@ -16,6 +16,7 @@ import {
 import { api } from "@/lib/api";
 import type { Hub, Ride, TimeWindow, VehicleType } from "@/lib/types";
 import { RideCard } from "@/components/ride-card";
+import { BrandLockup } from "@/components/brand-logo";
 import { useAuth } from "@/components/auth-provider";
 import {
   cn,
@@ -311,18 +312,16 @@ export default function RideDiscoveryPage() {
         </svg>
 
         {/* Minimal Floating Top Context */}
-        <div className="relative z-10 flex items-center justify-between px-4 pt-3.5">
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#ffb95f] opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#ffb95f]" />
-            </span>
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#a3faef]">
-              Kozhikode · {contextLabel}
-            </span>
-          </div>
+        <div className="relative z-10 flex items-center justify-between gap-2 px-4 pt-3.5">
+          <Link href="/" className="min-w-0">
+            <BrandLockup
+              tone="dark"
+              size="sm"
+              subtitle={`Kozhikode · ${contextLabel}`}
+            />
+          </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Link
               href={newRideHref}
               aria-label="Post a shared ride"

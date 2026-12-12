@@ -25,6 +25,7 @@ import type {
   VehicleType,
 } from "@/lib/types";
 import { useAuth } from "@/components/auth-provider";
+import { BrandLockup } from "@/components/brand-logo";
 import { SignInCard } from "@/components/dev-login-card";
 import {
   cn,
@@ -369,19 +370,19 @@ export function MyRidesHub({
         </svg>
 
         <div className="relative z-10 mb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#ffb95f] opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#ffb95f]" />
-            </span>
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#a3faef]">
-              {activeTab === "post"
-                ? "Post a Shared Ride"
-                : "My Rides · Kozhikode"}
-            </span>
-          </div>
+          <Link href="/" className="min-w-0">
+            <BrandLockup
+              tone="dark"
+              size="sm"
+              subtitle={
+                activeTab === "post"
+                  ? "Post a Shared Ride"
+                  : "My Rides · Kozhikode"
+              }
+            />
+          </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {activeTab === "post" ? (
               <span className="rounded-full border border-white/20 bg-[#00201d]/60 px-2.5 py-0.5 text-[11px] font-medium text-white">
                 Auto-checked in

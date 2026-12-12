@@ -4,10 +4,14 @@ import { AuthProvider } from "@/components/auth-provider";
 import { AppShell } from "@/components/app-shell";
 
 export const metadata: Metadata = {
-  title: "Kozhikode QuickShare — Shared Auto & Cab Fare Split",
+  title: "QuickShare (QST) — Kozhikode Shared Auto & Cab",
   description:
     "Mobile-first PWA for daily commuters in Kozhikode to coordinate and split fares between transit hubs and tech parks.",
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

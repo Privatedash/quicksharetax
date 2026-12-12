@@ -609,7 +609,7 @@ export default function RideDetailPage() {
               onClick={() =>
                 copyText(
                   "upi-split",
-                  `Kozhikode QuickShare (${ride.origin_hub.name} → ${ride.destination_hub.name}): ₹${finalSplitFare}/person (${finalSplitCount} riders, Est. total ₹${ride.estimated_total_fare})`
+                  `QuickShare (QST) (${ride.origin_hub.name} → ${ride.destination_hub.name}): ₹${finalSplitFare}/person (${finalSplitCount} riders, Est. total ₹${ride.estimated_total_fare})`
                 )
               }
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white px-3 py-1.5 text-[11px] font-bold text-[#005c55] shadow-xs"
@@ -763,7 +763,7 @@ export default function RideDetailPage() {
                         <a
                           href={whatsappLink(
                             p.shared_phone,
-                            `Hi ${p.user.name}, joining Kozhikode QuickShare (${formatShortHubName(ride.origin_hub.name)} → ${formatShortHubName(ride.destination_hub.name)}).`
+                            `Hi ${p.user.name}, joining QuickShare (QST) (${formatShortHubName(ride.origin_hub.name)} → ${formatShortHubName(ride.destination_hub.name)}).`
                           )}
                           target="_blank"
                           rel="noreferrer"
